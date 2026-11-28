@@ -11,12 +11,33 @@ through the `ForGateway` service binding. The frames are in [`../protocol/frames
 | `GET /join` | the join page (`public/join.html`): sign in, pick a model, join from the browser tab |
 | `POST /login`, `POST /logout`, `GET /me` | the course key in, a signed cookie out |
 | `GET /connect` | the WebSocket a worker (tab, app or program) joins with |
+| `GET /status` | what the signed-in person's school pool is doing now, as JSON (see Status below) |
 | `GET /app/models` | the model list (`src/models.js`); the app checks it against its own limits |
 | `GET /app/update/<target>/<arch>/<version>` | the update manifest when a newer app exists, else 204 |
 | `GET /app/files/<name>` | updates and model files, from the R2 bucket `visualia-pool-app` |
 
 The `/app/` routes need no sign-in: the app checks each update's signature and each file's SHA-256. Changing
 `src/models.js` needs a deploy here, not an app update.
+
+## Status
+
+`GET /status` with the sign-in cookie (any course key of the school, student or teacher), and the same object
+through `ForGateway.status(school)`, which the gateway serves as `GET /v1/pool/status` to a course key of that
+school. Written by `Pool.status()` in `src/index.js`:
+
+| Field | What |
+|---|---|
+| `at`, `since` | now, and when the school's Pool last woke; `not_served` counts from `since` |
+| `computers` | each worker that said hello: `tag`, `kind` (`tab` or `node`), `models` it offers, `busy`, and `job` (`kind`, `model`) while busy |
+| `online`, `busy` | how many computers, how many of them busy |
+| `running` | jobs running now, `{ kind, model, n }` |
+| `queued` | always 0: the pool keeps no queue, a job with no free worker is refused at once |
+| `not_served` | `{ kind, model, reason, n }`, `reason` `none free` or `failed`; the gateway then sends chat and decisions to a paid model, and answers picture jobs with an error |
+
+Kinds are the frames' `kind`s (`chat` for chat, `image` for pictures). What it never holds: who lent a computer,
+who asked, a prompt or an answer. `tag` is 8 random hex characters made when the worker connects, new at each
+connection, and says nothing about the person; a class with one lent computer can still tell whose it is. The counts
+live in the Pool's memory only and start again when it sleeps: nothing is stored.
 
 ## Run and deploy
 
@@ -32,7 +53,7 @@ Locally it needs `worker/.dev.vars` with `SESSION_SECRET=<any long random text>`
 
 ## Tests and measurements
 
-- `npm test -w worker`: depth jobs, in Node and in the page. Needs the research checkout beside this one, or
+- `npm test -w worker`: status (`test/status-test.mjs`, no network), then depth jobs, in Node and in the page. Needs the research checkout beside this one, or
   `DEPTH_DATA`.
 - `node meter.mjs [model] [runs]`: a model's energy on a fixed prompt, on a Mac. It waits a minute, and for the GPU to
   be under 60 °C, before each run.
