@@ -32,7 +32,7 @@ const name = `visualia-pool-${version}-${platform}.app.tar.gz`;
 
 // wrangler runs from worker, whose wrangler.jsonc names the bucket.
 const put = (key, file, type) => execFileSync('npx', ['wrangler', 'r2', 'object', 'put', `${BUCKET}/${key}`, '--file', file, '--content-type', type, local ? '--local' : '--remote'],
-  { cwd: join(here, '../pool'), stdio: ['ignore', 'ignore', 'inherit'] });
+  { cwd: join(here, '../worker'), stdio: ['ignore', 'ignore', 'inherit'] });
 
 put(`files/${name}`, bundle, 'application/octet-stream');
 const manifest = { version, notes, pub_date: new Date().toISOString(), platforms: { [platform]: { url: `${BASE}/${name}`, signature } } };
