@@ -6,7 +6,7 @@ the Visualia Pool app, a window around the same code (`plans/worker-app.md`).
 | Path | What |
 |---|---|
 | `pool-core/src/core.rs` | the decisions, no I/O: frames, models offered, the JSON check, the cool-down |
-| `pool-core/src/native.rs` | the talking: one outbound WebSocket to pool.visualia.space, Ollama on 127.0.0.1 |
+| `pool-core/src/native.rs` | all input and output: one outbound WebSocket to pool.visualia.space, Ollama on 127.0.0.1, downloaded files |
 | `pool-core/src/meter.rs` | energy per job, temperature, memory |
 | `pool-core/src/main.rs` | the `visualia-pool-cli` program |
 | `src-tauri/` | the app: the window (`ui/`), the course key in the keychain, `capabilities/default.json` |

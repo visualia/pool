@@ -14,6 +14,7 @@ through the `ForGateway` service binding. The frames are in [`../protocol/frames
 | `GET /app/models` | the model list (`src/models.js`); the app checks it against its own limits |
 | `GET /app/update/<target>/<arch>/<version>` | the update manifest when a newer app exists, else 204 |
 | `GET /app/files/<name>` | updates and model files, from the R2 bucket `visualia-pool-app` |
+| `GET /app/download/<target>-<arch>` | a redirect to the newest app for that platform (`darwin-aarch64`), else 404 |
 
 The `/app/` routes need no sign-in: the app checks each update's signature and each file's SHA-256. Changing
 `src/models.js` needs a deploy here, not an app update.

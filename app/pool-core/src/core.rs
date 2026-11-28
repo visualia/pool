@@ -1,6 +1,6 @@
 // The worker's decisions, with no network, files or clock: reading the pool's
 // frames, writing ours, which models to offer, the JSON check, when to cool
-// down. The native part (native.rs) does the talking; a browser tab could use
+// down. The native part (native.rs) does all input and output; a browser tab could use
 // this same code as WebAssembly later (plans/worker-app.md).
 use serde_json::{json, Value};
 

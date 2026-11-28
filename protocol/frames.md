@@ -14,6 +14,7 @@ bug.
 | worker | `https://pool.visualia.space/login` | the course key, once, as a form body (never in the URL) |
 | worker | `wss://pool.visualia.space/connect` | one WebSocket, kept open while the worker is in the pool |
 | app | `https://pool.visualia.space/app/models`, `/app/update/...`, `/app/files/...` | the model list and updates, no sign-in |
+| person | `https://pool.visualia.space/app/download/<platform>` | a redirect to the newest app, from the README, no sign-in |
 | app, CLI | `http://127.0.0.1:11434` | Ollama on the same computer |
 | tab | `cdn.jsdelivr.net` | WebLLM 0.2.86 and ONNX Runtime 1.31.1, pinned (`worker/public/join.html`) |
 | tab | `huggingface.co`, `*.hf.co` | the chat model's files, downloaded once, on Join |
