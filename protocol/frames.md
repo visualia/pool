@@ -3,7 +3,7 @@
 Everything a pool worker (a browser tab on `/join`, `visualia-pool-cli`, or the Visualia Pool app) sends to the pool
 and gets back. The worker opens every connection. It opens no port and accepts no connection.
 
-Written from the code on 2026-11-22: `worker/src/index.js` (the pool) and `app/pool-core/src/core.rs` (`parse_frame`
+Written from the code on 2026-11-22 (tools added 2026-11-28): `worker/src/index.js` (the pool) and `app/pool-core/src/core.rs` (`parse_frame`
 and the frame builders, the app's side). When this file and the code disagree, the code is right and this file is a
 bug.
 
@@ -15,6 +15,7 @@ bug.
 | worker | `wss://pool.visualia.space/connect` | one WebSocket, kept open while the worker is in the pool |
 | app | `https://pool.visualia.space/app/models`, `/app/update/...`, `/app/files/...` | the model list and updates, no sign-in |
 | person | `https://pool.visualia.space/app/download/<platform>` | a redirect to the newest app, from the README, no sign-in |
+| person | `https://pool.visualia.space/status` | signed in: the school pool's computers, models and job counts, no people or prompts (`worker/README.md` Status) |
 | app, CLI | `http://127.0.0.1:11434` | Ollama on the same computer |
 | tab | `cdn.jsdelivr.net` | WebLLM 0.2.86 and ONNX Runtime 1.31.1, pinned (`worker/public/join.html`) |
 | tab | `huggingface.co`, `*.hf.co` | the chat model's files, downloaded once, on Join |
@@ -24,7 +25,7 @@ bug.
 The join page's Content Security Policy (`worker/src/index.js`) blocks every other address for the tab.
 
 The pool itself talks to nothing else on the internet. The platform's gateway reaches it through a Cloudflare service
-binding (`ForGateway`), and the pool asks the gateway who a course key belongs to (`ForPool`). Neither is reachable
+binding (`ForGateway`: jobs, the model list and the status), and the pool asks the gateway who a course key belongs to (`ForPool`). Neither is reachable
 from outside.
 
 ## Signing in
@@ -45,18 +46,38 @@ JSON text frames. `"ping"` gets `"pong"` without waking the pool. `id` ties a jo
 
 | Direction | Frame |
 |---|---|
-| worker to pool | `{ type: 'hello', kind?: 'node', models: [names] }` once its models are ready. A tab sends no `kind` |
+| worker to pool | `{ type: 'hello', kind?: 'node', tools?: true, models: [names] }` once its models are ready. A tab sends no `kind`; `tools`: the app takes tool calls (apps from 0.5.0), and the pool ignores it from a tab |
 | pool to worker | `{ type: 'welcome', person, workers }` |
 
 ### Chat
 
 | Direction | Frame |
 |---|---|
-| pool to worker | `{ type: 'job', id, model, messages, max_tokens, temperature, top_p, stop, seed, response_format? }` |
+| pool to worker | `{ type: 'job', id, model, messages, max_tokens, temperature, top_p, stop, seed, response_format?, tools?, tool_choice? }` |
 | worker to pool | `{ type: 'delta', id, content }` per token, or a few |
-| worker to pool | `{ type: 'done', id, usage: { prompt_tokens, completion_tokens }, finish_reason }` |
+| worker to pool | `{ type: 'working', id }` every 5 s while a chat job runs (apps from 0.5.0) |
+| worker to pool | `{ type: 'done', id, usage: { prompt_tokens, completion_tokens }, finish_reason, tool_calls? }` |
 
 `response_format` is `{ type: 'json_object', schema: '<JSON schema as a string>' }` when the asker wants JSON.
+
+**Tools** (an agent's turn, `plans/local-coding.md` section 2). A job with `tools`, or with tool calls in its
+`messages`, goes only to a worker that said `kind: 'node'` and `tools: true`, never a tab (a tab's context is 4,096
+tokens). All in OpenAI's shape:
+
+- `tools`: `[{ type: 'function', function: { name, description?, parameters? } }]`, at most 64; names
+  `[A-Za-z0-9_.-]`, 1 to 64 characters.
+- `tool_choice`: `'auto'`, `'none'`, `'required'` or `{ type: 'function', function: { name } }`. Ollama has no
+  tool_choice, so the app offers no tools for `'none'`, only the named one for a name, and all of them otherwise.
+- In `messages`: `{ role: 'assistant', content, tool_calls: [{ id, type: 'function', function: { name, arguments } }] }`
+  (`arguments` a JSON string) and `{ role: 'tool', tool_call_id, content }`. Text parts (`[{ type: 'text', text }]`)
+  arrive as one string.
+- The answer's tool calls come whole, once, in `done`: `tool_calls` in the same shape, at most 16, with
+  `finish_reason: 'tool_calls'`. Text before them comes as deltas, as usual.
+- The app runs the turn with a 64k context (`num_ctx` 65,536, `TOOL_CTX`), and the pool takes up to 150,000
+  characters in (messages and tool definitions) and 16,000 tokens out, on `qwen3.5-9b` and `gemma4-26b`.
+- `working` keeps a job alive while the model reads a long prompt or writes a tool call (which Ollama sends whole):
+  each one gives the worker another 15 s, up to 15 minutes in all. The pool passes it on as an event-stream comment
+  (`: working`).
 
 ### Other job kinds (`kind` on the job)
 
@@ -86,7 +107,10 @@ stored by the pool.
 ## To the platform
 
 To the gateway, a job is an OpenAI-style event stream. If the worker leaves, errs or stalls, the stream ends with
-`{ pool_error }` instead of `[DONE]`, so the gateway can finish the answer elsewhere.
+`{ pool_error }` instead of `[DONE]`, so the gateway can finish the answer elsewhere. Tool calls arrive as one
+`delta.tool_calls` chunk (each call with its `index`) before the `tool_calls` finish; `: working` comment lines may
+come at any time. For a turn with tools, the gateway finishes nothing elsewhere once words or calls went out: the
+caller gets an error and asks again.
 
 ## Next
 

@@ -9,6 +9,8 @@ pub const TOO_HOT_C: f64 = 85.0; // refuse jobs above this: the cloud takes them
 pub const COOL_ABOVE_C: f64 = 75.0; // after a job, rest if hotter than this…
 pub const COOL_TO_C: f64 = 65.0; // …until this cool,
 pub const COOL_MAX_SECONDS: u64 = 60; // or at most this long
+pub const WORKING_SECONDS: u64 = 5; // a chat job says { working } this often (the pool waits 15 s between frames)
+pub const TOOL_CTX: u64 = 65_536; // the context of a turn with tools: the prompt, the files and 16,000 tokens out
 
 // A job from the pool. Chat jobs carry messages and options; decision jobs
 // (kind 'decide', for /v1/decide) carry state and questions; upscale jobs
@@ -33,6 +35,8 @@ pub struct Job {
     pub seed: Option<i64>,
     pub negative: Option<String>, // kind 'image': replaces the list's negative prompt (a school's own)
     pub response_format: Option<Value>,
+    pub tools: Option<Value>,       // OpenAI's tool definitions; the pool sends them to nodes that said `tools`
+    pub tool_choice: Option<Value>, // 'auto', 'none', 'required' or { type: 'function', function: { name } }
     pub state: Value,
     pub questions: Value,
 }
@@ -73,6 +77,8 @@ pub fn parse_frame(text: &str) -> Option<Frame> {
             // The same limits as the list's (check_list); anything else: the list's own.
             negative: m["negative"].as_str().filter(|n| n.chars().count() <= 200 && !n.chars().any(char::is_control)).map(str::to_string),
             response_format: m.get("response_format").filter(|v| !v.is_null()).cloned(),
+            tools: m.get("tools").filter(|v| v.as_array().is_some_and(|a| !a.is_empty())).cloned(),
+            tool_choice: m.get("tool_choice").filter(|v| !v.is_null()).cloned(),
             state: m["state"].clone(),
             questions: m["questions"].clone(),
         })),
@@ -81,14 +87,23 @@ pub fn parse_frame(text: &str) -> Option<Frame> {
 }
 
 // Our frames.
+// `tools`: this worker takes tools and tool calls (the pool sends tab-free
+// agent turns only to workers that say so).
 pub fn hello(models: &[String]) -> String {
-    json!({ "type": "hello", "kind": "node", "models": models }).to_string()
+    json!({ "type": "hello", "kind": "node", "tools": true, "models": models }).to_string()
+}
+pub fn working(id: &str) -> String {
+    json!({ "type": "working", "id": id }).to_string()
 }
 pub fn delta(id: &str, content: &str) -> String {
     json!({ "type": "delta", "content": content, "id": id }).to_string()
 }
 pub fn done(id: &str, finish_reason: &str, usage: Value) -> String {
     json!({ "type": "done", "finish_reason": finish_reason, "usage": usage, "id": id }).to_string()
+}
+// A turn that ends in tool calls: OpenAI's shape, each call whole.
+pub fn done_tools(id: &str, tool_calls: Value, usage: Value) -> String {
+    json!({ "type": "done", "finish_reason": "tool_calls", "tool_calls": tool_calls, "usage": usage, "id": id }).to_string()
 }
 pub fn done_decide(id: &str, answers: Value, usage: Value) -> String {
     json!({ "type": "done", "answers": answers, "usage": usage, "id": id }).to_string()
@@ -105,6 +120,68 @@ pub fn done_image(id: &str, image: &str, width: u32, height: u32, usage: Value) 
 }
 pub fn error(id: &str, message: &str) -> String {
     json!({ "type": "error", "message": cut(message, 200), "id": id }).to_string()
+}
+
+// ---- tools: OpenAI's shape on the wire, Ollama's native one on /api/chat ----------------
+
+// The messages as Ollama's /api/chat takes them: an assistant's tool calls with
+// their arguments as an object (OpenAI sends a JSON string), and a tool's
+// answer with the name of the tool it answers (found by the call's id).
+pub fn ollama_messages(messages: &Value) -> Value {
+    let mut names = std::collections::HashMap::new();
+    let out: Vec<Value> = messages.as_array().cloned().unwrap_or_default().into_iter().map(|mut m| {
+        if let Some(calls) = m.get("tool_calls").and_then(Value::as_array).cloned() {
+            let calls: Vec<Value> = calls.iter().map(|c| {
+                let f = &c["function"];
+                let args = match &f["arguments"] {
+                    Value::String(s) => serde_json::from_str(s).unwrap_or_else(|_| json!({})),
+                    v if v.is_object() => v.clone(),
+                    _ => json!({}),
+                };
+                if let Some(id) = c["id"].as_str() {
+                    names.insert(id.to_string(), f["name"].clone());
+                }
+                json!({ "function": { "name": f["name"], "arguments": args } })
+            }).collect();
+            m["tool_calls"] = json!(calls);
+        }
+        if m["role"] == "tool" {
+            if let Some(name) = m["tool_call_id"].as_str().and_then(|id| names.get(id)) {
+                m["tool_name"] = name.clone();
+            }
+        }
+        m
+    }).collect();
+    json!(out)
+}
+
+// The tools to offer Ollama, which has no tool_choice: 'none' offers none, a
+// named function only that one; 'auto' and 'required' all of them.
+pub fn ollama_tools(tools: Option<&Value>, choice: Option<&Value>) -> Option<Value> {
+    let list = tools?.as_array()?;
+    match choice {
+        Some(c) if c == "none" => None,
+        Some(c) if c["type"] == "function" => {
+            let one: Vec<Value> = list.iter().filter(|t| t["function"]["name"] == c["function"]["name"]).cloned().collect();
+            if one.is_empty() { None } else { Some(json!(one)) }
+        }
+        _ => Some(json!(list)),
+    }
+}
+
+// Ollama's tool calls in OpenAI's shape: an id each, the arguments as a JSON string.
+pub fn openai_calls(calls: &[Value], job_id: &str) -> Value {
+    let short: String = job_id.chars().filter(char::is_ascii_alphanumeric).take(8).collect();
+    json!(calls.iter().enumerate().map(|(i, c)| {
+        let f = &c["function"];
+        let args = match &f["arguments"] {
+            Value::String(s) => s.clone(),
+            Value::Null => "{}".to_string(),
+            v => v.to_string(),
+        };
+        let id = c["id"].as_str().filter(|s| !s.is_empty()).map(str::to_string).unwrap_or(format!("call_{short}_{i}"));
+        json!({ "id": id, "type": "function", "function": { "name": f["name"], "arguments": args } })
+    }).collect::<Vec<_>>())
 }
 
 // The first n characters (not bytes).
@@ -565,6 +642,38 @@ mod tests {
         assert_eq!((j.model.as_str(), j.image.as_str()), ("upscale-fast", "aGk="));
         let done: Value = serde_json::from_str(&done_upscale("1", "aGk=", 8, 4, json!({}))).unwrap();
         assert_eq!((done["type"].as_str(), done["width"].as_u64(), done["image"].as_str()), (Some("done"), Some(8), Some("aGk=")));
+    }
+
+    #[test]
+    fn tool_jobs() {
+        let frame = r#"{"type":"job","id":"j-1","model":"gemma4-26b","max_tokens":16000,
+            "messages":[{"role":"user","content":"Weather in Tartu?"},
+              {"role":"assistant","content":"","tool_calls":[{"id":"call_a","type":"function","function":{"name":"get_weather","arguments":"{\"city\":\"Tartu\"}"}}]},
+              {"role":"tool","tool_call_id":"call_a","content":"-3 C, snow"}],
+            "tools":[{"type":"function","function":{"name":"get_weather","parameters":{"type":"object"}}},
+                     {"type":"function","function":{"name":"get_time"}}],
+            "tool_choice":"auto"}"#;
+        let Some(Frame::Job(j)) = parse_frame(frame) else { panic!() };
+        let m = ollama_messages(&j.messages);
+        assert_eq!(m[1]["tool_calls"][0]["function"]["arguments"]["city"], "Tartu", "arguments become an object");
+        assert_eq!(m[2]["tool_name"], "get_weather", "a tool's answer names its tool");
+        assert_eq!(ollama_tools(j.tools.as_ref(), j.tool_choice.as_ref()).unwrap().as_array().unwrap().len(), 2);
+        assert_eq!(ollama_tools(j.tools.as_ref(), Some(&json!("none"))), None);
+        let named = json!({ "type": "function", "function": { "name": "get_time" } });
+        assert_eq!(ollama_tools(j.tools.as_ref(), Some(&named)).unwrap()[0]["function"]["name"], "get_time");
+        let Some(Frame::Job(plain)) = parse_frame(r#"{"type":"job","id":"2","model":"x","messages":[],"tools":[]}"#) else { panic!() };
+        assert!(plain.tools.is_none(), "no tools: a plain chat");
+
+        // Ollama's answer back in OpenAI's shape, then the done frame.
+        let calls = openai_calls(&[json!({ "function": { "name": "get_weather", "arguments": { "city": "Tartu" } } })], "j-1");
+        assert_eq!(calls[0]["function"]["arguments"], r#"{"city":"Tartu"}"#);
+        assert_eq!(calls[0]["id"], "call_j1_0");
+        assert_eq!(calls[0]["type"], "function");
+        let done: Value = serde_json::from_str(&done_tools("j-1", calls, usage(Some(40), Some(12), None))).unwrap();
+        assert_eq!((done["finish_reason"].as_str(), done["usage"]["completion_tokens"].as_u64()), (Some("tool_calls"), Some(12)));
+        let hi: Value = serde_json::from_str(&hello(&["gemma4-26b".into()])).unwrap();
+        assert_eq!((hi["kind"].as_str(), hi["tools"].as_bool()), (Some("node"), Some(true)));
+        assert_eq!(serde_json::from_str::<Value>(&working("j-1")).unwrap()["type"], "working");
     }
 
     #[test]
