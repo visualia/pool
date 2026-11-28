@@ -14,6 +14,7 @@ bug.
 | worker | `https://pool.visualia.space/login` | the course key, once, as a form body (never in the URL) |
 | worker | `wss://pool.visualia.space/connect` | one WebSocket, kept open while the worker is in the pool |
 | app | `https://pool.visualia.space/app/models`, `/app/update/...`, `/app/files/...` | the model list and updates, no sign-in |
+| person | `https://pool.visualia.space/status` | signed in: the school pool's computers, models and job counts, no people or prompts (`worker/README.md` Status) |
 | app, CLI | `http://127.0.0.1:11434` | Ollama on the same computer |
 | tab | `cdn.jsdelivr.net` | WebLLM 0.2.86 and ONNX Runtime 1.31.1, pinned (`worker/public/join.html`) |
 | tab | `huggingface.co`, `*.hf.co` | the chat model's files, downloaded once, on Join |
@@ -23,7 +24,7 @@ bug.
 The join page's Content Security Policy (`worker/src/index.js`) blocks every other address for the tab.
 
 The pool itself talks to nothing else on the internet. The platform's gateway reaches it through a Cloudflare service
-binding (`ForGateway`), and the pool asks the gateway who a course key belongs to (`ForPool`). Neither is reachable
+binding (`ForGateway`: jobs, the model list and the status), and the pool asks the gateway who a course key belongs to (`ForPool`). Neither is reachable
 from outside.
 
 ## Signing in

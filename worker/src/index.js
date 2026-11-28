@@ -6,6 +6,7 @@
 // POST /logout
 // GET  /me        { person, school } for the signed-in person, else 401
 // GET  /connect   WebSocket upgrade: a worker (a tab, or visualia-pool-cli / the app) joins its own school's Pool
+// GET  /status    what the signed-in person's school Pool is doing now: computers, models, jobs (Pool.status)
 //
 // The gateway reaches the pool only through a service binding (entrypoint
 // ForGateway), never over the internet. One Pool Durable Object per school
@@ -81,6 +82,13 @@ export class ForGateway extends WorkerEntrypoint {
     return MODELS;
   }
 
+  // What the school's Pool is doing now (Pool.status): no prompts, no people.
+  async status(school) {
+    if (typeof school !== 'string' || !school) return null;
+    const pool = this.env.POOL.get(this.env.POOL.idFromName(school));
+    return (await pool.fetch('https://pool/status')).json();
+  }
+
   async fetch(request) {
     const school = request.headers.get('x-visualia-school');
     if (!school) return json({ error: 'no school' }, 400);
@@ -106,6 +114,12 @@ export default {
         return who ? json(who) : json({ error: 'not signed in' }, 401);
       }
       if (url.pathname === '/connect') return await connect(request, env);
+      if (url.pathname === '/status' && request.method === 'GET') {
+        const who = await session(request, env);
+        if (!who) return json({ error: 'not signed in' }, 401);
+        const pool = env.POOL.get(env.POOL.idFromName(who.school));
+        return json(await (await pool.fetch('https://pool/status')).json(), 200, { 'cache-control': 'no-store' });
+      }
       if (url.pathname.startsWith('/app/') && request.method === 'GET') return await appUpdate(url, env);
       return env.ASSETS.fetch(request); // visualia.css
     } catch (err) {
@@ -235,12 +249,15 @@ export class Pool extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.jobs = new Map(); // job id -> job; in memory only, a job lives as long as its request
+    this.missed = new Map(); // 'kind model reason' -> jobs not served since this object woke (status); counts only
+    this.since = Date.now();
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
   }
 
   async fetch(request) {
     const path = new URL(request.url).pathname;
     if (path === '/connect') return this.connect(request);
+    if (path === '/status') return json(this.status());
     if (path === '/job') return this.job(request);
     if (path === '/decide') return this.decide(request);
     if (path === '/upscale') return this.upscale(request);
@@ -253,7 +270,8 @@ export class Pool extends DurableObject {
   connect(request) {
     const pair = new WebSocketPair();
     this.ctx.acceptWebSocket(pair[1]);
-    pair[1].serializeAttachment({ person: request.headers.get('x-pool-person'), models: [], job: null, last: 0 });
+    // `tag`: a random name for this connection, for status; it says nothing about the person.
+    pair[1].serializeAttachment({ person: request.headers.get('x-pool-person'), models: [], job: null, last: 0, tag: crypto.randomUUID().slice(0, 8) });
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
 
@@ -263,7 +281,7 @@ export class Pool extends DurableObject {
     const free = this.workers()
       .filter(({ a }) => !a.job && a.models?.includes(model) && (tabOk || a.kind === 'node') && (!tools || (a.kind === 'node' && a.tools)))
       .sort((x, y) => x.a.last - y.a.last)[0];
-    if (!free) return null;
+    if (!free) return this.miss(kindOf(model), model, 'none free');
     free.a.job = id;
     free.a.last = Date.now();
     free.ws.serializeAttachment(free.a);
@@ -380,6 +398,38 @@ export class Pool extends DurableObject {
 
   workers() {
     return this.ctx.getWebSockets().map((ws) => ({ ws, a: ws.deserializeAttachment() ?? {} }));
+  }
+
+  // A job the pool did not serve: no free worker had the model, or the worker
+  // failed. The gateway then sends chat and decisions to a paid model and
+  // answers the picture jobs with an error. Counted, nothing else kept. null.
+  miss(kind, model, reason) {
+    const key = `${kind} ${model} ${reason}`;
+    this.missed.set(key, (this.missed.get(key) ?? 0) + 1);
+    return null;
+  }
+
+  // GET /status (README "Status"): the computers that said hello, what each
+  // offers and whether it is busy, the jobs running by kind and model, and the
+  // jobs not served since `since`. Never a person, a prompt or an answer.
+  // There is no queue: a job with no free worker is refused at once.
+  status() {
+    const count = (list) => [...list.reduce((m, k) => m.set(k, (m.get(k) ?? 0) + 1), new Map())]
+      .map(([k, n]) => { const [kind, model] = k.split(' '); return { kind, model, n }; });
+    const computers = this.workers().filter(({ a }) => a.kind).map(({ a }, i) => {
+      const job = a.job ? this.jobs.get(a.job) : null;
+      return { tag: a.tag ?? `w${i + 1}`, kind: a.kind, models: a.models ?? [], busy: !!a.job, job: job ? { kind: job.kind ?? 'chat', model: job.model } : null };
+    });
+    return {
+      at: new Date().toISOString(),
+      since: new Date(this.since).toISOString(),
+      computers,
+      online: computers.length,
+      busy: computers.filter((c) => c.busy).length,
+      running: count([...this.jobs.values()].map((j) => `${j.kind ?? 'chat'} ${j.model}`)),
+      queued: 0,
+      not_served: [...this.missed].map(([k, n]) => { const [kind, model, ...reason] = k.split(' '); return { kind, model, reason: reason.join(' '), n }; }),
+    };
   }
 
   async job(request) {
@@ -531,6 +581,7 @@ export class Pool extends DurableObject {
   // pool_error, and the worker is told to stop), or the caller left.
   end(job, error, callerLeft = null) {
     if (job.over) return;
+    if (error) this.miss(job.kind ?? 'chat', job.model, 'failed');
     clearTimeout(job.timer);
     if (job.reply) {
       job.over = true;
@@ -642,6 +693,16 @@ function jsonFormat(rf) {
 }
 
 // ---- helpers ----------------------------------------------------------------------
+
+// The job kind a pool model takes (frames.md "Other job kinds"); chat otherwise.
+function kindOf(model) {
+  if (DECIDE[model]) return 'decide';
+  if (UPSCALE.has(model)) return 'upscale';
+  if (IMAGE.has(model)) return 'image';
+  if (CUTOUT.has(model)) return 'cutout';
+  if (DEPTH.has(model)) return 'depth';
+  return 'chat';
+}
 
 // The pool's own address. ORIGIN is for local tests only (wrangler dev on
 // plain http; wrangler dev rewrites the Origin to the route: ORIGIN=
