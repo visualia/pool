@@ -18,15 +18,25 @@ import { MODELS } from './models.js';
 const COOKIE = '__Host-pool';
 const FIRST_MS = 30_000;     // a worker must start answering within this
 const IDLE_MS = 15_000;      // ...and not go quiet for longer than this between tokens
+// A worker that is busy without words to send (reading a long prompt, writing a
+// tool call, which Ollama sends whole) says { working } every few seconds; that
+// keeps a job alive for at most this long in all.
+const WORKING_MS = 900_000;
 // Per model: characters in, tokens out, characters back (a worker sending more is
 // cut off). The tab models have a 4,096-token context; the node models can make
-// whole pages.
+// whole pages. `tools`: characters in (messages and tool definitions) for an
+// agent's turn with tools, which only node models take, and only on a worker
+// that said it can (hello `tools`); the app gives those turns a 64k context
+// (pool-core TOOL_CTX). 16,000 tokens out is the studio's page turn
+// (plans/local-coding.md section 2).
 const LIMITS = {
   'qwen2.5-1.5b': { prompt: 12_000, tokens: 2048, out: 32_000 },
   'qwen3-4b': { prompt: 12_000, tokens: 2048, out: 32_000 },
-  'qwen3.5-9b': { prompt: 48_000, tokens: 8000, out: 64_000 },
-  'gemma4-26b': { prompt: 48_000, tokens: 8000, out: 64_000 },
+  'qwen3.5-9b': { prompt: 48_000, tokens: 16_000, out: 128_000, tools: 150_000 },
+  'gemma4-26b': { prompt: 48_000, tokens: 16_000, out: 128_000, tools: 150_000 },
 };
+const MAX_TOOLS = 64;        // tool definitions in one request
+const MAX_CALLS = 16;        // tool calls in one answer
 // A tab has a 4,096-token context whatever the model, so a node model's job
 // goes to a tab only when it fits these (qwen3.5-9b runs in tabs and on nodes).
 const TAB = { prompt: 12_000, tokens: 2048 };
@@ -248,9 +258,10 @@ export class Pool extends DurableObject {
   }
 
   // An idle worker with the model; the one idle longest goes first. Marks it busy.
-  take(model, id, tabOk = true) {
+  // `tools`: only a node worker that said it takes tools.
+  take(model, id, tabOk = true, tools = false) {
     const free = this.workers()
-      .filter(({ a }) => !a.job && a.models?.includes(model) && (tabOk || a.kind === 'node'))
+      .filter(({ a }) => !a.job && a.models?.includes(model) && (tabOk || a.kind === 'node') && (!tools || (a.kind === 'node' && a.tools)))
       .sort((x, y) => x.a.last - y.a.last)[0];
     if (!free) return null;
     free.a.job = id;
@@ -376,22 +387,32 @@ export class Pool extends DurableObject {
     const model = String(body?.model ?? '');
     const limit = LIMITS[model];
     if (!limit) return json({ error: 'not a pool model' }, 400);
-    const messages = cleanMessages(body?.input?.messages);
-    if (!messages) return json({ error: 'only plain text messages go to the pool' }, 422);
-    if (messages.reduce((n, m) => n + m.content.length, 0) > limit.prompt) return json({ error: 'prompt too long for the pool' }, 413);
-    const format = jsonFormat(body?.input?.response_format);
-    if (format === false) return json({ error: 'this response_format is not for the pool' }, 422);
-
     const input = body.input ?? {};
+    const tools = cleanTools(input.tools);
+    if (tools === false) return json({ error: 'these tools are not for the pool' }, 422);
+    const choice = toolChoice(input.tool_choice);
+    if (choice === false) return json({ error: 'this tool_choice is not for the pool' }, 422);
+    const messages = cleanMessages(input.messages);
+    if (!messages) return json({ error: 'only plain text messages and tool calls go to the pool' }, 422);
+    // An agent's turn: tools, or a conversation that has tool calls in it.
+    const agent = !!tools || messages.some((m) => m.role === 'tool' || m.tool_calls);
+    if (agent && !limit.tools) return json({ error: 'this pool model takes no tools' }, 422);
+    const chars = messages.reduce((n, m) => n + m.content.length + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0), 0)
+      + (tools ? JSON.stringify(tools).length : 0);
+    if (chars > (agent ? limit.tools : limit.prompt)) return json({ error: 'prompt too long for the pool' }, 413);
+    const format = jsonFormat(input.response_format);
+    if (format === false) return json({ error: 'this response_format is not for the pool' }, 422);
+    if (format && agent) return json({ error: 'tools with a response_format are not for the pool' }, 422);
+
     const wanted = Number(input.max_tokens ?? input.max_completion_tokens) || 1024;
-    const chars = messages.reduce((n, m) => n + m.content.length, 0);
     const id = crypto.randomUUID();
-    const free = this.take(model, id, chars <= TAB.prompt && wanted <= TAB.tokens);
-    if (!free) return json({ error: 'no worker online for this model' }, 503);
+    // Never a tab with tools: its context is 4,096 tokens.
+    const free = this.take(model, id, !agent && chars <= TAB.prompt && wanted <= TAB.tokens, agent);
+    if (!free) return json({ error: agent ? 'no worker online for this model with tools' : 'no worker online for this model' }, 503);
     const { ws, a } = free;
 
     const { readable, writable } = new TransformStream();
-    const job = { id, ws, model, maxOut: limit.out, writer: writable.getWriter(), chars: 0, deltas: 0, timer: null, over: false };
+    const job = { id, ws, model, maxOut: limit.out, writer: writable.getWriter(), chars: 0, deltas: 0, timer: null, over: false, until: Date.now() + WORKING_MS };
     this.jobs.set(id, job);
     // The asker left (the gateway cancelled the stream): stop the worker.
     job.writer.closed.catch(() => this.end(job, null, 'caller left'));
@@ -404,6 +425,8 @@ export class Pool extends DurableObject {
       ...(input.stop ? { stop: input.stop } : {}),
       ...(Number.isInteger(input.seed) ? { seed: input.seed } : {}),
       ...(format ? { response_format: format } : {}),
+      ...(tools ? { tools } : {}),
+      ...(tools && choice ? { tool_choice: choice } : {}),
     }));
     this.arm(job, FIRST_MS);
     return new Response(readable, {
@@ -421,6 +444,7 @@ export class Pool extends DurableObject {
       a.models = (Array.isArray(m.models) ? m.models : [])
         .filter((x) => typeof x === 'string' && /^[a-z0-9.\-]{1,40}$/.test(x)).slice(0, 8);
       a.kind = m.kind === 'node' ? 'node' : 'tab'; // for the audit trail
+      a.tools = a.kind === 'node' && m.tools === true; // takes tools and tool calls (apps from 0.5.0)
       ws.serializeAttachment(a);
       // Computers in the pool: every one that has said hello, also one cooling
       // down (it announces no models for a while but is still in).
@@ -453,6 +477,11 @@ export class Pool extends DurableObject {
       job.deltas++;
       this.write(job, { choices: [{ index: 0, delta: { content: m.content }, finish_reason: null }] });
       this.arm(job, IDLE_MS);
+    } else if (m.type === 'working') {
+      // Busy without words (a long prompt, a tool call being written): keep the
+      // job, and the asker's connection, alive, up to WORKING_MS in all.
+      if (Date.now() < job.until) this.arm(job, IDLE_MS);
+      if (!job.over) job.writer.write(enc(': working\n\n')).catch(() => {});
     } else if (m.type === 'done') {
       const u = m.usage ?? {};
       const usage = {
@@ -460,7 +489,16 @@ export class Pool extends DurableObject {
         completion_tokens: num(u.completion_tokens) ?? job.deltas,
         ...energy(u),
       };
-      this.write(job, { choices: [{ index: 0, delta: {}, finish_reason: m.finish_reason === 'length' ? 'length' : 'stop' }] });
+      // Tool calls come whole, once, with done (Ollama sends each call complete).
+      const calls = m.tool_calls == null ? null : cleanCalls(m.tool_calls);
+      if (calls === false) return this.end(job, 'worker sent unusable tool calls');
+      if (calls) {
+        job.chars += JSON.stringify(calls).length;
+        if (job.chars > job.maxOut) return this.end(job, 'worker sent too much');
+        this.write(job, { choices: [{ index: 0, delta: { role: 'assistant', tool_calls: calls.map((c, index) => ({ index, ...c })) }, finish_reason: null }] });
+      }
+      const finish = calls ? 'tool_calls' : m.finish_reason === 'length' ? 'length' : 'stop';
+      this.write(job, { choices: [{ index: 0, delta: {}, finish_reason: finish }] });
       this.write(job, { choices: [], usage });
       this.end(job, null);
     } else if (m.type === 'error') {
@@ -518,15 +556,77 @@ export class Pool extends DurableObject {
   }
 }
 
-// Plain text chat only: images, tools and other parts stay with the cloud.
+// Plain text chat, and tool calls with their results: images and other parts
+// stay with the cloud. Text parts ([{ type: 'text', text }]) become one string.
+// An assistant message may carry tool_calls (OpenAI's shape, arguments as a
+// JSON string) and then no content; a tool message answers one by its id.
 function cleanMessages(list) {
   if (!Array.isArray(list) || !list.length) return null;
   const out = [];
   for (const m of list) {
-    if (!['system', 'user', 'assistant'].includes(m?.role) || typeof m.content !== 'string') return null;
-    out.push({ role: m.role, content: m.content });
+    const content = plainText(m?.content);
+    if (m?.role === 'assistant' && m.tool_calls != null) {
+      const calls = cleanCalls(m.tool_calls);
+      if (!calls || (content == null && m.content != null)) return null;
+      out.push({ role: 'assistant', content: content ?? '', tool_calls: calls });
+    } else if (m?.role === 'tool') {
+      if (content == null || typeof m.tool_call_id !== 'string' || m.tool_call_id.length > 200) return null;
+      out.push({ role: 'tool', content, tool_call_id: m.tool_call_id });
+    } else {
+      if (!['system', 'user', 'assistant'].includes(m?.role) || content == null) return null;
+      out.push({ role: m.role, content });
+    }
   }
   return out;
+}
+
+function plainText(c) {
+  if (typeof c === 'string') return c;
+  if (!Array.isArray(c) || !c.every((p) => p?.type === 'text' && typeof p.text === 'string')) return null;
+  return c.map((p) => p.text).join('');
+}
+
+const TOOL_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
+
+// Tool calls in OpenAI's shape: [{ id, type: 'function', function: { name,
+// arguments: '<JSON>' } }]. null: none; false: not that shape.
+function cleanCalls(list) {
+  if (!Array.isArray(list)) return false;
+  if (!list.length) return null;
+  if (list.length > MAX_CALLS) return false;
+  const out = [];
+  for (const c of list) {
+    const f = c?.function;
+    if (!f || !TOOL_NAME.test(f.name ?? '') || typeof f.arguments !== 'string') return false;
+    if (c.id != null && (typeof c.id !== 'string' || c.id.length > 200)) return false;
+    out.push({ id: c.id ?? `call_${crypto.randomUUID().slice(0, 8)}`, type: 'function', function: { name: f.name, arguments: f.arguments } });
+  }
+  return out;
+}
+
+// Tool definitions in OpenAI's shape: [{ type: 'function', function: { name,
+// description?, parameters? } }]. null: none; false: something else.
+function cleanTools(list) {
+  if (list == null || (Array.isArray(list) && !list.length)) return null;
+  if (!Array.isArray(list) || list.length > MAX_TOOLS) return false;
+  const out = [];
+  for (const t of list) {
+    const f = t?.function;
+    if (t?.type !== 'function' || !f || !TOOL_NAME.test(f.name ?? '')) return false;
+    if (f.description != null && typeof f.description !== 'string') return false;
+    if (f.parameters != null && (typeof f.parameters !== 'object' || Array.isArray(f.parameters))) return false;
+    out.push({ type: 'function', function: { name: f.name, ...(f.description ? { description: f.description } : {}), ...(f.parameters ? { parameters: f.parameters } : {}) } });
+  }
+  return out;
+}
+
+// 'auto', 'none', 'required' or { type: 'function', function: { name } }.
+// null: none given; false: something else.
+function toolChoice(c) {
+  if (c == null) return null;
+  if (['auto', 'none', 'required'].includes(c)) return c;
+  if (c?.type === 'function' && TOOL_NAME.test(c.function?.name ?? '')) return { type: 'function', function: { name: c.function.name } };
+  return false;
 }
 
 // JSON output, as WebLLM takes it: { type: 'json_object', schema: '<string>' }.

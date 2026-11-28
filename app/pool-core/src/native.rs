@@ -436,9 +436,20 @@ async fn run_job(w: &Arc<Worker>, tx: &Tx, job: Job) {
             .ok_or(format!("this worker has no {}", job.model))?;
         if job.decide { decide(w, &job, &tag).await } else { chat(w, &job, &tag, &send, &pieces).await }
     };
-    let result = tokio::select! {
-        r = work => Some(r),
-        _ = token.cancelled() => None,
+    // A chat job says { working } every few seconds, so a long prompt or a tool
+    // call (which comes whole) is not taken for a worker gone quiet.
+    let chatting = !(job.decide || job.upscale || job.draw || job.cutout);
+    let mut working = tokio::time::interval_at(
+        tokio::time::Instant::now() + Duration::from_secs(core::WORKING_SECONDS),
+        Duration::from_secs(core::WORKING_SECONDS),
+    );
+    tokio::pin!(work);
+    let result = loop {
+        tokio::select! {
+            r = &mut work => break Some(r),
+            _ = token.cancelled() => break None,
+            _ = working.tick(), if chatting => send(core::working(&job.id)),
+        }
     };
     let secs = t0.elapsed().as_secs_f64();
     let energy = w.power.end(meter);
@@ -447,9 +458,13 @@ async fn run_job(w: &Arc<Worker>, tx: &Tx, job: Job) {
             let e = energy.as_ref();
             let (j, net) = (e.map(|e| e.energy_j), e.map(|e| e.energy_net_j));
             match done {
-                Done::Chat { finish, prompt_tokens, completion_tokens } => {
+                Done::Chat { finish, prompt_tokens, completion_tokens, tool_calls } => {
                     let tokens = completion_tokens.unwrap_or(pieces.load(Ordering::Relaxed) as u64);
-                    send(core::done(&job.id, finish, core::usage(prompt_tokens, Some(tokens), e)));
+                    let u = core::usage(prompt_tokens, Some(tokens), e);
+                    send(match tool_calls {
+                        Some(calls) => core::done_tools(&job.id, calls, u),
+                        None => core::done(&job.id, finish, u),
+                    });
                     w.event(json!({ "type": "job", "kind": "chat", "model": format!("pool/{}", job.model), "tokens": tokens, "seconds": secs, "energy_j": j, "energy_net_j": net }));
                     log(&format!("job pool/{}: {tokens} tokens, {secs:.1} s, {} J (net {})", job.model, core::joules(j), core::joules(net)));
                 }
@@ -495,7 +510,7 @@ async fn run_job(w: &Arc<Worker>, tx: &Tx, job: Job) {
 }
 
 enum Done {
-    Chat { finish: &'static str, prompt_tokens: Option<u64>, completion_tokens: Option<u64> },
+    Chat { finish: &'static str, prompt_tokens: Option<u64>, completion_tokens: Option<u64>, tool_calls: Option<Value> },
     Decide { answers: Value, prompt_tokens: Option<u64> },
     Upscale { image: String, width: u32, height: u32 },
     Image { image: String, width: u32, height: u32 },
@@ -610,22 +625,29 @@ async fn upscale_job(_: &Worker, job: &Job) -> Result<Done, String> {
     Err(format!("this worker has no {}", job.model))
 }
 
-// A chat job on Ollama's /api/chat, streamed back word by word.
+// A chat job on Ollama's /api/chat, streamed back word by word. With tools
+// (an agent's turn), Ollama sends each tool call whole; they go back together
+// with done, in OpenAI's shape, and the turn gets a longer context (TOOL_CTX).
 async fn chat(w: &Worker, job: &Job, tag: &str, send: &impl Fn(String), pieces: &AtomicUsize) -> Result<Done, String> {
     let wanted = core::wanted_json(job)?;
+    let tools = core::ollama_tools(job.tools.as_ref(), job.tool_choice.as_ref());
+    let messages = core::ollama_messages(&job.messages);
+    let agent = job.tools.is_some() || messages.as_array().is_some_and(|l| l.iter().any(|m| m["role"] == "tool" || m.get("tool_calls").is_some()));
     let ask = |with_format: bool| {
         let (schema, format) = match &wanted { Some((s, f)) => (s.as_ref(), Some(f)), None => (None, None) };
         let mut options = json!({ "num_predict": job.max_tokens });
+        if agent { options["num_ctx"] = json!(core::TOOL_CTX); }
         if let Some(t) = job.temperature { options["temperature"] = json!(t); }
         if let Some(p) = job.top_p { options["top_p"] = json!(p); }
         if let Some(s) = &job.stop { options["stop"] = if s.is_array() { s.clone() } else { json!([s]) }; }
         if let Some(s) = job.seed { options["seed"] = json!(s); }
         let mut body = json!({ "model": tag, "stream": true, "think": false, "options": options });
+        if let Some(t) = &tools { body["tools"] = t.clone(); }
         if with_format {
             body["format"] = format.cloned().unwrap_or(Value::Null);
-            body["messages"] = job.messages.clone();
+            body["messages"] = messages.clone();
         } else {
-            body["messages"] = if format.is_some() { core::json_prompt(&job.messages, schema) } else { job.messages.clone() };
+            body["messages"] = if format.is_some() { core::json_prompt(&job.messages, schema) } else { messages.clone() };
         }
         w.http.post(format!("{}/api/chat", w.cfg.ollama)).json(&body).send()
     };
@@ -642,6 +664,7 @@ async fn chat(w: &Worker, job: &Job, tag: &str, send: &impl Fn(String), pieces: 
     let hold = wanted.is_some() && !w.format_works.load(Ordering::Relaxed); // check the JSON before sending it
     let mut held = String::new();
     let (mut prompt_tokens, mut completion_tokens, mut finish) = (None, None, "stop");
+    let mut calls: Vec<Value> = Vec::new();
     let mut buf = Vec::new();
     let mut body = res.bytes_stream();
     while let Some(chunk) = body.next().await {
@@ -660,6 +683,9 @@ async fn chat(w: &Worker, job: &Job, tag: &str, send: &impl Fn(String), pieces: 
                 pieces.fetch_add(1, Ordering::Relaxed);
                 if hold { held.push_str(c) } else { send(core::delta(&job.id, c)) }
             }
+            if let Some(c) = e["message"]["tool_calls"].as_array() {
+                calls.extend(c.iter().cloned());
+            }
             if e["done"] == true {
                 prompt_tokens = e["prompt_eval_count"].as_u64();
                 completion_tokens = e["eval_count"].as_u64();
@@ -674,7 +700,8 @@ async fn chat(w: &Worker, job: &Job, tag: &str, send: &impl Fn(String), pieces: 
         }
         send(core::delta(&job.id, &text));
     }
-    Ok(Done::Chat { finish, prompt_tokens, completion_tokens })
+    let tool_calls = if calls.is_empty() { None } else { Some(core::openai_calls(&calls, &job.id)) };
+    Ok(Done::Chat { finish, prompt_tokens, completion_tokens, tool_calls })
 }
 
 // A decision: state + typed questions -> answers, one JSON reply. The model
