@@ -42,6 +42,37 @@ jobs:
       - run: cargo test -p pool-core --no-default-features --features cutout -- --include-ignored --skip meter::
         env:
           CUTOUT_MODEL: ${{ runner.temp }}/birefnet_lite.onnx
+  # The macOS app (Apple Silicon), signed ad hoc as on the M1, kept as the bundle and its
+  # updater archive. The update signature is made on the teacher's computer with the
+  # update key (never here), then publish-update.mjs puts it up.
+  macos-app:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Fetch the upscaler's ONNX files
+        working-directory: app/upscale
+        run: |
+          mkdir -p models
+          for pair in real_esrgan_general_x4v3=fc094329b24a00c936ebc1cc4c51bc59633e7dc36f4a553344342171cbd3c7cf \
+                      real_esrgan_x4plus=05aa31323c6a7e831493171cac970e398697709cae7e7ae8e0760e6da4d64ca4; do
+            m=${pair%%=*}; sha=${pair#*=}
+            curl -sSfL -o models/$m.zip "https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/$m/releases/v0.66.0/$m-onnx-float.zip"
+            echo "$sha  models/$m.zip" | shasum -a 256 -c
+            unzip -q -o models/$m.zip -d models/$m
+          done
+      - run: npm ci --ignore-scripts
+      - run: npm run build -w app -- --config '{"bundle":{"createUpdaterArtifacts":false}}'
+      - name: Pack the updater archive
+        working-directory: app/target/release/bundle/macos
+        run: tar -czf "Visualia Pool.app.tar.gz" "Visualia Pool.app"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: visualia-pool-macos
+          path: app/target/release/bundle/macos/Visualia Pool.app.tar.gz
+          retention-days: 14
   # Windows (EKA's RTX workstations): the program and the app build, and the program
   # is kept for a test on a school computer. Not signed; not a release.
   windows:
