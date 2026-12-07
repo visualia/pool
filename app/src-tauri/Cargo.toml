@@ -10,8 +10,10 @@ name = "visualia-pool"
 path = "src/main.rs"
 
 # The course key: the macOS keychain, the Windows Credential Manager.
+# Remove background (pool-core `cutout`) on macOS only: Windows has not been built with ONNX Runtime yet.
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3", features = ["apple-native"] }
+pool-core = { path = "../pool-core", features = ["cutout"] }
 
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }

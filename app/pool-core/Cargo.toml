@@ -21,8 +21,8 @@ required-features = ["native"]
 [features]
 # Without `native` only `core` is built (no network, no files): the part a
 # browser tab could share as WebAssembly.
-# `cutout` is off until cutout.rs builds: it has never compiled (ort 2.0.0-rc.15 wants an Environment in
-# Session::builder), and native.rs answers its jobs with an error when it is off.
+# `cutout` is off by default (the CLI, Windows); the macOS app turns it on (../src-tauri/Cargo.toml).
+# native.rs answers cutout jobs with an error when it is off.
 default = ["native", "upscale"]
 # Upscale jobs: Real-ESRGAN in Burn on the graphics chip (../upscale), no Ollama.
 upscale = ["native", "dep:upscale", "dep:base64"]

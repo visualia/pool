@@ -33,7 +33,9 @@ pub fn remove(model: &std::path::Path, picture: &[u8]) -> Result<(Vec<u8>, u32, 
         for (i, v) in small.iter().enumerate() { input[c * SIZE * SIZE + i] = (v - MEAN[c]) / STD[c]; }
     }
     let logits = {
-        let mut session = Session::builder().and_then(|b| b.commit_from_file(model)).map_err(|e| format!("the mask model did not load: {e}"))?;
+        // ort rc.15: a session is built from an Environment (ort::init), not a global one.
+        let env = ort::init().with_name("visualia-cutout").build().map_err(|e| format!("ONNX Runtime did not start: {e}"))?;
+        let mut session = Session::builder(&env).and_then(|mut b| b.commit_from_file(model)).map_err(|e| format!("the mask model did not load: {e}"))?;
         let name = session.inputs()[0].name().to_string();
         let tensor = Tensor::from_array(([1usize, 3, SIZE, SIZE], input)).map_err(|e| e.to_string())?;
         let outputs = session.run(ort::inputs![name => tensor]).map_err(|e| format!("the mask model failed: {e}"))?;
@@ -149,5 +151,22 @@ mod tests {
         let p = post_process(&m, 20, 20);
         assert_eq!(p[5 * 20 + 5], 0);
         assert_eq!(p[14 * 20 + 14], 255);
+    }
+
+    // A real run: the model (CUTOUT_MODEL, birefnet_lite.onnx) on a fox in snow
+    // (tests/fox.jpg, 512x512, made with FLUX.2 klein 4B). The fox in the middle
+    // is kept, the snow in the bottom corners goes. CI fetches the model (check.yml).
+    //   CUTOUT_MODEL=… cargo test -p pool-core --no-default-features --features cutout -- --ignored
+    #[test]
+    #[ignore]
+    fn removes_a_background() {
+        let model = std::env::var("CUTOUT_MODEL").expect("CUTOUT_MODEL: the path of birefnet_lite.onnx");
+        let picture = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fox.jpg")).unwrap();
+        let (png, w, h) = remove(std::path::Path::new(&model), &picture).unwrap();
+        assert_eq!((w, h), (512, 512));
+        let out = image::load_from_memory(&png).unwrap().to_rgba8();
+        assert_eq!(out.get_pixel(300, 300)[3], 255, "the fox's body is kept");
+        assert_eq!(out.get_pixel(10, 500)[3], 0, "the snow is gone");
+        assert_eq!(out.get_pixel(500, 500)[3], 0, "the snow is gone");
     }
 }
