@@ -39,7 +39,7 @@ jobs:
           curl -sSfL -o "$RUNNER_TEMP/birefnet_lite.onnx" https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/de15b22/onnx/model.onnx
           echo "5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333  $RUNNER_TEMP/birefnet_lite.onnx" | shasum -a 256 -c
       # The power meter needs real hardware (a CI runner has no power sensors): skipped here.
-      - run: cargo test -p pool-core --no-default-features --features cutout -- --include-ignored --skip meter::
+      - run: cargo test -p pool-core --no-default-features --features cutout -- --include-ignored --skip meter::tests
         env:
           CUTOUT_MODEL: ${{ runner.temp }}/birefnet_lite.onnx
   # The macOS app (Apple Silicon), signed ad hoc as on the M1, kept as the bundle and its
