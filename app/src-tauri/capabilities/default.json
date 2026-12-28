@@ -18,7 +18,6 @@
     "allow-open-get-ollama",
     "allow-join",
     "allow-leave",
-    "allow-set-autostart",
     "allow-update-status",
     "allow-install-update",
     "allow-remove-model"

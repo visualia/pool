@@ -69,7 +69,7 @@ the pool and unloads the models.
 
 ## The app
 
-Run it, or start it with `--join` to join at once (for a login item).
+Run it, or start it with `--join` to join at once. It does not start with the computer.
 
 **First screen.** It checks for Ollama (else Get Ollama, which opens https://ollama.com/download), lists the models
 on the pool's list (`/app/models`, checked by `core::check_list`; a built-in copy when the pool can't be reached)

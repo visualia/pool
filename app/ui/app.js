@@ -127,9 +127,6 @@ async function show() {
   const hasKey = await invoke('has_key');
   $('key').hidden = hasKey;
   $('pool').hidden = $('forget').hidden = !hasKey;
-  // With a key saved the app starts with the computer and joins (a login item
-  // opened with --join); "Forget the key" takes the login item away too.
-  invoke('set_autostart', { on: hasKey }).catch(() => {});
 }
 
 $('key-form').onsubmit = async (e) => {

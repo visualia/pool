@@ -357,15 +357,6 @@ async fn stop(state: &Worker) {
     let _ = tokio::time::timeout(Duration::from_secs(5), task).await;
 }
 
-// Start with the computer while a key is saved (the window turns it on and off).
-#[tauri::command]
-fn set_autostart(app: AppHandle, on: bool) -> Result<bool, String> {
-    use tauri_plugin_autostart::ManagerExt;
-    let a = app.autolaunch();
-    if on { a.enable() } else { a.disable() }.map_err(|e| e.to_string())?;
-    Ok(a.is_enabled().unwrap_or(false))
-}
-
 // ---- updates ------------------------------------------------------------------
 
 // Off where IT manages the app: `defaults write space.visualia.pool Updates off`,
@@ -449,11 +440,9 @@ async fn install(app: &AppHandle) -> Result<(), String> {
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        // "Start with this computer": a login item (LaunchAgent) that opens the app with --join.
-        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--join"])))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Worker { running: Mutex::new(None), last: Mutex::new(None), download: Mutex::new(None), update: Mutex::new(None), list: Mutex::new(core::built_in_models()) })
-        .invoke_handler(tauri::generate_handler![has_key, status, save_key, forget_key, check, get_model, stop_download, open_get_ollama, join, leave, set_autostart, update_status, install_update, remove_model])
+        .invoke_handler(tauri::generate_handler![has_key, status, save_key, forget_key, check, get_model, stop_download, open_get_ollama, join, leave, update_status, install_update, remove_model])
         .setup(|app| {
             // Stopped by the system (SIGTERM, as at log-out or by a service
             // manager): quit the normal way, which leaves the pool.
@@ -467,7 +456,7 @@ fn main() {
                     }
                 });
             }
-            // Started with `--join` (as a login item would be): join at once.
+            // Started with `--join`: join at once.
             // Off the main thread: the keychain may ask the person first.
             if std::env::args().any(|a| a == "--join") {
                 let app = app.handle().clone();
