@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import * as ort from 'onnxruntime-web';
 import { targetSize, toInput, toGrey, SIDE } from '../public/depth.js';
-import { MODELS } from '../src/models.js';
+import { MODELS } from '../src/lists.js';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 // The study's model and pictures, in the research checkout beside this one (or DEPTH_DATA).
@@ -43,15 +43,15 @@ assert.deepEqual([...toGrey(new Float32Array([2, 4, 3]))], [0, 255, 128]);
 assert.deepEqual([...toGrey(new Float32Array([5, 5]))], [0, 0]); // flat: no division by zero
 
 // ---- the model list entry is the file this test runs ----
-const entry = MODELS.find((m) => m.depth);
-assert.ok(entry, 'a depth model in models.js');
+const entry = MODELS.find((m) => m.work === 'depth');
+assert.ok(entry, 'a depth model in models.json');
 
 if (!existsSync(MODEL) || !existsSync(`${LAND}bog.png`)) {
   console.log('depth-test: sizes and numbers pass; model run skipped (model or pictures not here)');
   process.exit(0);
 }
 const bytes = readFileSync(MODEL);
-assert.equal(createHash('sha256').update(bytes).digest('hex'), entry.sha256, 'models.js sha256 matches the file');
+assert.equal(createHash('sha256').update(bytes).digest('hex'), entry.sha256, 'models.json sha256 matches the file');
 
 // ---- the model, against the maps made with transformers.js ----
 ort.env.wasm.numThreads = 1; // as a tab without cross-origin isolation

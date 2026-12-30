@@ -387,6 +387,14 @@ pub async fn download_file(http: &reqwest::Client, pool: &str, file: &str, sha25
     result
 }
 
+// Gives a model pulled from our address its usual name, the one jobs and older apps know, and drops the long
+// one. Both name the same files.
+pub async fn rename(http: &reqwest::Client, ollama: &str, from: &str, tag: &str) -> Result<(), String> {
+    let res = http.post(format!("{ollama}/api/copy")).json(&json!({ "source": from, "destination": tag })).send().await.map_err(|e| e.to_string())?;
+    if !res.status().is_success() { return Err(format!("ollama {}", res.status().as_u16())); }
+    remove(http, ollama, from).await
+}
+
 // Makes `tag` from a downloaded `from` with a context length (as `ollama create`
 // with a Modelfile: FROM <from>, PARAMETER num_ctx <ctx>).
 pub async fn create(http: &reqwest::Client, ollama: &str, tag: &str, from: &str, ctx: u64) -> Result<(), String> {

@@ -123,15 +123,9 @@ const WEBLLM = '/lib/web-llm-0.2.86/index.js';
 const ORT = '/lib/onnxruntime-web-1.31.1/ort.wasm.min.mjs';
 const DEPTH = 'depth-anything-v2-small';
 const DEPTH_SIDE = 1024; // the map comes back at the picture's size, at most this
-// The pool's names: requests for pool/<name> come to a tab that loaded it.
-// gb: the download. graphics: the graphics memory it needs, in GB.
-const MODELS = {
-  'qwen2.5-1.5b': { id: (q) => `Qwen2.5-1.5B-Instruct-${q}-MLC`, gb: 0.87, graphics: 1.6 },
-  'qwen3-4b': { id: (q) => `Qwen3-4B-${q}-MLC`, noThinking: true, gb: 2.3, graphics: 3.4 },
-  // The same model the desktop workers serve; in a tab only short jobs come
-  // here (the Pool's TAB limits: a tab has a 4,096-token context).
-  'qwen3.5-9b': { id: (q) => `Qwen3.5-9B-${q}-MLC`, noThinking: true, gb: 5, graphics: 6.4 },
-};
+// The models a browser can run, from the pool's one list (worker/src/models.json).
+const LISTED = (await (await fetch('/models')).json()).models;
+const MODELS = Object.fromEntries(LISTED.filter((m) => m.webllm).map((m) => [m.name, m])); // the chat models
 const $ = (id) => document.getElementById(id);
 
 // The upscaler (app/upscale, WebAssembly + WebGPU): its weights come
@@ -148,7 +142,7 @@ let retry = 0;
 let queue = Promise.resolve(); // one job at a time
 const cancelled = new Set();
 let loading = null;    // { control, name } from Join until this tab is in the pool; Stop aborts it
-const picked = new Set(['qwen2.5-1.5b', UPSCALER, DEPTH]); // the models ticked, by pool name
+const picked = new Set(LISTED.filter((m) => m.picked).map((m) => m.name)); // the models ticked, by pool name
 
 const oneDecimal = new Intl.NumberFormat(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
@@ -158,9 +152,7 @@ go.button.id = 'toggle';
 $('join').replaceWith(go);
 const size = (gb) => (gb < 1 ? t('size-mb', { mb: Math.round(gb * 1000) }) : t('size-gb', { gb }));
 $('models').append(modelList([
-  ...Object.entries(MODELS).map(([id, m]) => ({ id, work: t('group-chat'), name: t(`name-${id}`), line: t(`line-${id}`), more: m.noThinking ? t(`more-${id}`) : '', facts: { download: size(m.gb), graphics: t('size-gb', { gb: m.graphics }) } })),
-  { id: UPSCALER, work: t('group-upscale'), name: t(`name-${UPSCALER}`), line: t(`line-${UPSCALER}`), facts: { download: size(0.005) } },
-  { id: DEPTH, work: t('group-depth'), name: t(`name-${DEPTH}`), line: t(`line-${DEPTH}`), facts: { download: size(0.027) } },
+  ...LISTED.map((m) => ({ id: m.name, work: t(`group-${m.work}`), name: m.label, line: m.line, more: m.more ?? '', facts: { download: size(m.gb), graphics: m.graphics_gb ? t('size-gb', { gb: m.graphics_gb }) : '' } })),
 ], {
   work: t('col-work'), model: t('col-model'), state: t('col-state'), label: t('models'), name: 'model',
   columns: [{ key: 'download', head: t('col-download'), named: true }, { key: 'graphics', head: t('col-graphics'), named: true }],
@@ -195,7 +187,7 @@ function pick(name, on) {
 // Models are loaded side by side, so what they need adds up.
 function total() {
   const chat = [...picked].filter((n) => MODELS[n]);
-  $('total').textContent = chat.length > 1 ? t('graphics-total', { gb: oneDecimal.format(chat.reduce((sum, n) => sum + MODELS[n].graphics, 0)) }) : '';
+  $('total').textContent = chat.length > 1 ? t('graphics-total', { gb: oneDecimal.format(chat.reduce((sum, n) => sum + MODELS[n].graphics_gb, 0)) }) : '';
 }
 
 function status(t) { $('status').textContent = t; }
@@ -211,8 +203,7 @@ async function showDownloaded() {
     const webllm = kinds.length ? await import(WEBLLM) : null;
     for (const name of Object.keys(MODELS)) {
       const id = webllm && await modelId(name);
-      let here = false;
-      for (const cacheBackend of kinds) here ||= await webllm.hasModelInCache(id, { ...webllm.prebuiltAppConfig, cacheBackend }).catch(() => false);
+      const here = webllm && await stored(webllm, id);
       if (loading?.name !== name) setState(name, here ? t('state-ready') : t('state-get'));
     }
     for (const [name, store] of [[UPSCALER, 'upscale'], [DEPTH, 'depth']]) {
@@ -238,14 +229,31 @@ async function hint() {
 async function modelId(name) {
   const adapter = await navigator.gpu.requestAdapter();
   if (!adapter) throw new Error('no WebGPU adapter');
-  return MODELS[name].id(adapter.features.has('shader-f16') ? 'q4f16_1' : 'q4f32_1');
+  return MODELS[name].webllm.replace('{q}', adapter.features.has('shader-f16') ? 'q4f16_1' : 'q4f32_1');
 }
 
 // New downloads go to IndexedDB: Cache Storage refused a 254 MB file in the
-// study (research/browser-models.md). A model already in Cache Storage stays there.
-async function appConfig(webllm, id) {
-  const inCache = await webllm.hasModelInCache(id, { ...webllm.prebuiltAppConfig, cacheBackend: 'cache' }).catch(() => false);
-  return { ...webllm.prebuiltAppConfig, cacheBackend: inCache ? 'cache' : 'indexeddb' };
+// study (research/browser-models.md). WebLLM stores files by their address, so a model
+// this browser already has from Hugging Face is used from there, and only a new download
+// comes from our own address (once the list says it is there: `ours`).
+async function stored(webllm, id) {
+  for (const config of [ownConfig(webllm, id), webllm.prebuiltAppConfig]) {
+    for (const cacheBackend of ['indexeddb', 'cache']) {
+      const c = { ...config, cacheBackend };
+      if (await webllm.hasModelInCache(id, c).catch(() => false)) return c;
+    }
+  }
+  return null;
+}
+
+function ownConfig(webllm, id) {
+  const m = webllm.prebuiltAppConfig.model_list.find((x) => x.model_id === id);
+  const at = `${location.origin}/models/browser`;
+  return { ...webllm.prebuiltAppConfig, model_list: [{ ...m, model: `${at}/${id}`, model_lib: `${at}/lib/${m.model_lib.split('/').pop()}` }] };
+}
+
+async function appConfig(webllm, id, ours) {
+  return await stored(webllm, id) ?? { ...(ours ? ownConfig(webllm, id) : webllm.prebuiltAppConfig), cacheBackend: 'indexeddb' };
 }
 
 // While a model downloads and loads, the button fills; the % and Stop are beside it.
@@ -295,7 +303,7 @@ function stopLoading() {
 async function loadModel(name, signal) {
   const webllm = await import(WEBLLM);
   const id = await modelId(name);
-  const config = await appConfig(webllm, id);
+  const config = await appConfig(webllm, id, MODELS[name].ours);
   signal.throwIfAborted();
   const made = new webllm.MLCEngine({
     appConfig: config,
@@ -379,7 +387,7 @@ function connect() {
     if (e.data === 'pong') return;
     let m;
     try { m = JSON.parse(e.data); } catch { return; }
-    const names = offered().map((n) => t(`name-${n}`)).join(', ');
+    const names = offered().map((n) => LISTED.find((m) => m.name === n).label).join(', ');
     if (m.type === 'welcome') status(m.workers > 1 ? t('welcome', { model: names, n: m.workers }) : t('welcome-alone', { model: names }));
     if (m.type === 'job') queue = queue.then(() => run(sock, m));
     if (m.type === 'cancel') { cancelled.add(m.id); interrupt(); }
@@ -423,7 +431,7 @@ function thinkStripper() {
 // A file from the pool's list (the same file and SHA-256 the app checks): from
 // Cache Storage, else downloaded and checked first.
 async function listedFile(name, cacheName, signal) {
-  const entry = (await (await fetch('/app/models', { signal })).json()).models.find((m) => m.name === name);
+  const entry = LISTED.find((m) => m.name === name);
   const url = `/app/files/${entry.file}`;
   const cache = await caches.open(cacheName);
   let res = await cache.match(url);
@@ -542,7 +550,7 @@ async function run(sock, job) {
       ...(job.stop ? { stop: job.stop } : {}),
       ...(job.seed != null ? { seed: job.seed } : {}),
       ...(job.response_format ? { response_format: job.response_format } : {}),
-      ...(MODELS[job.model].noThinking ? { extra_body: { enable_thinking: false } } : {}),
+      ...(MODELS[job.model].no_thinking ? { extra_body: { enable_thinking: false } } : {}),
       stream: true, stream_options: { include_usage: true },
     });
     for await (const c of stream) {
@@ -590,7 +598,7 @@ async function removeModels() {
     for (const name of Object.keys(MODELS)) {
       const id = await modelId(name);
       for (const cacheBackend of ['cache', 'indexeddb']) {
-        await webllm.deleteModelAllInfoInCache(id, { ...webllm.prebuiltAppConfig, cacheBackend }).catch(() => {});
+        for (const config of [ownConfig(webllm, id), webllm.prebuiltAppConfig]) await webllm.deleteModelAllInfoInCache(id, { ...config, cacheBackend }).catch(() => {});
       }
     }
     await caches.delete('upscale');

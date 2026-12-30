@@ -20,8 +20,14 @@ models when the person sharing their computer chooses to (Ollama tags,
 Hugging Face files, ONNX files for upscaling, cutout and depth). Each model
 stays under its own licence and terms, as given on its model card, and that
 licence applies to whoever downloads and runs it. The list of models the pool
-offers is `worker/src/models.js`. Folders where downloaded models are kept
+offers is `worker/src/models.json`. Folders where downloaded models are kept
 locally (for example `app/upscale/models/`) are not tracked in git.
+
+One of them we pass on ourselves under terms that differ from the usual open licences: **ChilloutMix**
+(https://civitai.com/models/6424), a merge that includes Dreamlike Diffusion 1.0
+(https://huggingface.co/dreamlike-art/dreamlike-diffusion-1.0), under a modified CreativeML OpenRAIL-M licence.
+Neither the model nor its images may be used commercially, published images must say that ChilloutMix made them,
+it must not be used to imitate real people, and whoever passes it on must keep these terms.
 
 ## Third-party code
 

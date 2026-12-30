@@ -25,8 +25,11 @@ jobs:
       - run: node vendor/check-text.mjs worker/public worker/public/join.html vendor/work.js
       - run: node vendor/check-text.mjs app/ui app/ui/index.html app/ui/app.js vendor/work.js
       - run: node --check worker/src/index.js
+      - run: npm ci --ignore-scripts
+      - run: node worker/test/delivery-test.mjs # the lists, the app's built-in copy, the file routes
+      - run: node worker/check-models.mjs # every file on the list is on our address
   # Remove background (pool-core `cutout`, on in the macOS app): it builds, and one real
-  # cutout with BiRefNet-lite, the file the pool serves, pinned by SHA-256 (src/models.js).
+  # cutout with BiRefNet-lite, the file the pool serves, pinned by SHA-256 (src/models.json).
   cutout:
     runs-on: macos-15
     defaults:

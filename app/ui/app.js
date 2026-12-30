@@ -30,21 +30,14 @@ async function check() {
   }
 }
 
-// What each model on the pool's list does, by its name there. Its name and line are in text.json.
-// A model this app doesn't know keeps the list's own label, has no line and stands last.
+// What a model does, its name and its line all come from the pool's list. Work this app has no word for stands last.
 const GROUPS = ['chat', 'decide', 'upscale', 'cutout', 'image', 'other'];
-const GROUP = {
-  'qwen3.5-9b': 'chat', 'gemma4-26b': 'chat', 'clef-flash': 'decide', 'upscale-fast': 'upscale', 'upscale-quality': 'upscale',
-  'birefnet-lite': 'cutout', 'chilloutmix': 'image',
-};
-const own = (text, key) => (text === key ? '' : text); // t() gives the key back when there are no words for it
 const size = (gb) => (gb < 1 ? t('size-mb', { mb: Math.round(gb * 1000) }) : t('size-gb', { gb }));
 let getting = null; // the button of the running download, updated in place
 
 function rowOf(m) {
   const row = {
-    id: m.name, model: m, group: GROUP[m.name] ?? 'other',
-    name: own(t(`name-${m.name}`), `name-${m.name}`) || m.label, line: own(t(`line-${m.name}`), `line-${m.name}`),
+    id: m.name, model: m, group: GROUPS.includes(m.work) ? m.work : 'other', name: m.label, line: m.line,
     facts: { download: size(m.gb), memory: m.need_gb ? t('size-gb', { gb: m.need_gb }) : '' },
   };
   row.work = t(`group-${row.group}`);

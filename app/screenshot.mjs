@@ -7,7 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { extname, join, normalize } from 'node:path';
 import { chromium } from 'playwright';
-import { MODELS } from '../worker/src/models.js';
+import { appList } from '../worker/src/lists.js';
 
 const here = new URL('.', import.meta.url).pathname;
 const ui = join(here, 'ui');
@@ -27,8 +27,8 @@ const server = createServer(async (req, res) => {
 await new Promise((r) => server.once('listening', r));
 
 const memory = 24;
-const models = MODELS.filter((m) => !m.image && !m.depth) /* the app never lists depth: it runs in tabs */.map((m) => ({
-  name: m.name, label: m.label, tag: m.tag ?? m.name, gb: m.gb, need_gb: m.need_gb,
+const models = appList().map((m) => ({
+  name: m.name, label: m.label, work: m.work, line: m.line, tag: m.tag ?? m.name, gb: m.gb, need_gb: m.need_gb,
   fits: m.need_gb <= memory, disk: true, disk_gb: Math.ceil(m.gb * 1.1 + 10),
   here: ['qwen3.5-9b', 'upscale-fast'].includes(m.name),
 }));
