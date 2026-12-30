@@ -94,7 +94,10 @@ tokens). All in OpenAI's shape:
 | Direction | Frame |
 |---|---|
 | worker to pool | `{ type: 'error', id, message }` (the app cuts `message` to 200 characters) |
-| pool to worker | `{ type: 'cancel', id }` when the asker left or the worker is too slow |
+| pool to worker | `{ type: 'cancel', id }` when the asker left, the worker is too slow or its answer can't be used |
+
+`cancel` comes for a job of any kind. The pool has already let the job go: it ignores anything more for that `id` and may
+send the worker its next job at once. A job whose asker left does not count as failed.
 
 ### Energy
 

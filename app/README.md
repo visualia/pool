@@ -73,7 +73,7 @@ Run it, or start it with `--join` to join at once. It does not start with the co
 
 **First screen.** It checks for Ollama (else Get Ollama, which opens https://ollama.com/download), lists the models
 on the pool's list (`/app/models`, checked by `core::check_list`; a built-in copy when the pool can't be reached)
-with what this computer's memory and disk allow, downloads one with a percent, or removes one (×). It says when
+with what this computer's memory and disk allow, downloads one with a percent, stops that, or removes one. It says when
 Ollama is older than 0.35.1, which decisions need. Without a window: `cargo run -p pool-core --example onboard [tag]`.
 
 **Updates.** The app asks `https://pool.visualia.space/app/update/…` at start and every 6 hours, shows "Version x is

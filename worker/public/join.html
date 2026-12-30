@@ -10,6 +10,11 @@
   /* layout only; the look comes from visualia.css */
   ul { padding-left: 1.2em; display: grid; gap: var(--s); }
   code { font: inherit; }
+  /* The lists get room for their columns; everything else keeps the reading width. */
+  main { max-width: 62rem; }
+  main > :not(#share, #extra), #hint { max-width: var(--measure); }
+  main > * { width: 100%; }
+  @media (max-width: 440px) { #chat-models .fact.graphics { grid-column: 1 / -1; } } /* two facts don't fit side by side */
   /* What this does / What it never does: side by side where there is room */
   .pair { display: grid; gap: var(--l) var(--m); align-items: start; }
   @media (min-width: 640px) { .pair { grid-template-columns: 1fr 1fr; } }
@@ -37,23 +42,19 @@
   <!-- signed in -->
   <section id="share" hidden>
     <h2 data-text="models"></h2>
-    <table class="pool models">
-      <tbody>
-        <tr><td class="pick"><input type="radio" name="model" value="none" id="m-none"></td><td class="name"><label for="m-none" data-text="name-none"></label></td><td class="for quiet" data-text="for-none"></td><td class="state"></td></tr>
-        <tr><td class="pick"><input type="radio" name="model" value="qwen2.5-1.5b" id="m-qwen2.5-1.5b" checked></td><td class="name"><label for="m-qwen2.5-1.5b" data-text="name-qwen2.5-1.5b"></label></td><td class="for quiet" data-text="for-qwen2.5-1.5b"></td><td class="state quiet" data-gb="1.6"></td></tr>
-        <tr><td class="pick"><input type="radio" name="model" value="qwen3-4b" id="m-qwen3-4b"></td><td class="name"><label for="m-qwen3-4b" data-text="name-qwen3-4b"></label></td><td class="for quiet" data-text="for-qwen3-4b"></td><td class="state quiet" data-gb="3.4"></td></tr>
-        <tr><td class="pick"><input type="radio" name="model" value="qwen3.5-9b" id="m-qwen3.5-9b"></td><td class="name"><label for="m-qwen3.5-9b" data-text="name-qwen3.5-9b"></label></td><td class="for quiet" data-text="for-qwen3.5-9b"></td><td class="state quiet" data-gb="6.4"></td></tr>
-        <tr class="apart"><td class="pick"><input type="checkbox" id="upscale" checked></td><td class="name"><label for="upscale" data-text="name-upscale-fast"></label></td><td class="for quiet" data-text="for-upscale-fast"></td><td class="state"></td></tr>
-        <tr><td class="pick"><input type="checkbox" id="depth" checked></td><td class="name"><label for="depth" data-text="name-depth"></label></td><td class="for quiet" data-text="for-depth"></td><td class="state"></td></tr>
-      </tbody>
-    </table>
+    <div id="chat-models"></div>
     <p id="hint" class="quiet"></p>
+  </section>
+
+  <section id="extra" hidden>
+    <h2 data-text="extras"></h2>
+    <div id="extra-models"></div>
   </section>
 
   <section id="pool" hidden>
     <div class="row">
       <p id="status"></p>
-      <button id="toggle" type="button" data-text="join"></button>
+      <span id="join"></span>
     </div>
   </section>
 
@@ -119,6 +120,8 @@
 
 <script type="module">
 import { targetSize, toInput, toGrey } from '/depth.js';
+import { modelList } from '/list.js'; // this and work.js are copied in at build, like text.js
+import { workButton } from '/work.js';
 const WEBLLM = 'https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.86/+esm';
 // Depth maps (public/depth.js): ONNX Runtime on the processor (WebAssembly), the
 // model file from the pool's list like the upscaler's. One thread: this page is
@@ -127,12 +130,13 @@ const ORT = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.wasm.m
 const DEPTH = 'depth-anything-v2-small';
 const DEPTH_SIDE = 1024; // the map comes back at the picture's size, at most this
 // The pool's names: requests for pool/<name> come to a tab that loaded it.
+// gb: the download. graphics: the graphics memory it needs, in GB.
 const MODELS = {
-  'qwen2.5-1.5b': { id: (q) => `Qwen2.5-1.5B-Instruct-${q}-MLC` },
-  'qwen3-4b': { id: (q) => `Qwen3-4B-${q}-MLC`, noThinking: true },
+  'qwen2.5-1.5b': { id: (q) => `Qwen2.5-1.5B-Instruct-${q}-MLC`, gb: 0.87, graphics: 1.6 },
+  'qwen3-4b': { id: (q) => `Qwen3-4B-${q}-MLC`, noThinking: true, gb: 2.3, graphics: 3.4 },
   // The same model the desktop workers serve; in a tab only short jobs come
   // here (the Pool's TAB limits: a tab has a 4,096-token context).
-  'qwen3.5-9b': { id: (q) => `Qwen3.5-9B-${q}-MLC`, noThinking: true },
+  'qwen3.5-9b': { id: (q) => `Qwen3.5-9B-${q}-MLC`, noThinking: true, gb: 5, graphics: 6.4 },
 };
 const $ = (id) => document.getElementById(id);
 
@@ -150,44 +154,77 @@ let sharing = false;
 let retry = 0;
 let queue = Promise.resolve(); // one job at a time
 const cancelled = new Set();
-const chosen = () => document.querySelector('input[name=model]:checked').value;
+let loading = null;    // { control, name } from Join until this tab is in the pool; Stop aborts it
+let model = 'qwen2.5-1.5b'; // the chat model picked, or 'none'
+const extras = new Set([UPSCALER, DEPTH]); // the other work ticked
 
 await textReady;
-// What each model needs, in the same words as the app ("Needs 16 GB").
-for (const el of document.querySelectorAll('[data-gb]')) el.textContent = t('model-needs', { gb: el.dataset.gb });
+const go = workButton({ t, label: t('join'), onRun: () => (sharing ? stop() : start()), onStop: stopLoading });
+go.button.id = 'toggle';
+$('join').replaceWith(go);
+const size = (gb) => (gb < 1 ? t('size-mb', { mb: Math.round(gb * 1000) }) : t('size-gb', { gb }));
+$('chat-models').append(modelList([
+  ...Object.entries(MODELS).map(([id, m]) => ({ id, name: t(`name-${id}`), line: t(`line-${id}`), more: m.noThinking ? t(`more-${id}`) : '', facts: { download: size(m.gb), graphics: t('size-gb', { gb: m.graphics }) } })),
+  { id: 'none', name: t('name-none'), line: t('line-none') },
+], {
+  model: t('col-model'), state: t('col-state'), label: t('models'), name: 'model',
+  columns: [{ key: 'download', head: t('col-download'), named: true }, { key: 'graphics', head: t('col-graphics'), named: true }],
+  pick: 'one', picked: (r) => r.id === model, onPick: (r) => pick(r.id),
+}));
+$('extra-models').append(modelList([
+  { id: UPSCALER, work: t('group-upscale'), name: t(`name-${UPSCALER}`), line: t(`line-${UPSCALER}`), facts: { download: size(0.005) } },
+  { id: DEPTH, work: t('group-depth'), name: t(`name-${DEPTH}`), line: t(`line-${DEPTH}`), facts: { download: size(0.027) } },
+], {
+  work: t('col-work'), model: t('col-model'), state: t('col-state'), label: t('extras'), name: 'extra',
+  columns: [{ key: 'download', head: t('col-download'), named: true }],
+  pick: 'several', picked: (r) => extras.has(r.id), onPick: (r, on) => (on ? extras.add(r.id) : extras.delete(r.id)),
+}));
 const me = await fetch('/me').then((r) => (r.ok ? r.json() : null)).catch(() => null);
 if (!me) {
   $('signin').hidden = false;
   if (location.search.includes('wrong')) $('wrong').hidden = false;
 } else {
-  $('share').hidden = $('pool').hidden = $('me').hidden = false;
+  $('share').hidden = $('extra').hidden = $('pool').hidden = $('me').hidden = false;
   $('signout').hidden = false;
   $('me').textContent = t('me', { person: me.person, group: me.school });
   if (!navigator.gpu) {
     status(t('no-webgpu'));
-    $('toggle').disabled = true;
+    go.set({ state: 'off' });
   } else {
     status(t('not-in-pool'));
     hint();
+    showDownloaded();
   }
-}
-$('toggle').addEventListener('click', () => (sharing ? stop() : start()));
-// A click anywhere on a row picks its radio or ticks its checkbox (the label does it for the name already).
-for (const tr of document.querySelectorAll('table.models tr:has(input)')) {
-  tr.addEventListener('click', (e) => { if (!e.target.closest('input, label')) tr.querySelector('input').click(); });
 }
 $('remove').addEventListener('click', removeModels);
 // Switching while in the pool: unload one, load the other.
-document.querySelectorAll('input[name=model]').forEach((r) => r.addEventListener('change', async () => {
-  if (sharing && chosen() !== (loaded ?? 'none')) { await stop(); start(); }
-}));
+async function pick(name) {
+  model = name;
+  if (sharing && model !== (loaded ?? 'none')) { await stop(); start(); }
+}
 
 function status(t) { $('status').textContent = t; }
-// While a model downloads and loads, the button fills; its label stays, the % is in the status beside it.
-function fill(pct) {
-  $('toggle').classList.toggle('progress', pct != null);
-  if (pct == null) $('toggle').style.removeProperty('--progress');
-  else $('toggle').style.setProperty('--progress', `${pct}%`);
+// The State column, changed in place: drawing the list again would lose the picks' focus.
+const setState = (id, text) => { document.querySelector(`tr[data-id="${id}"] td.state`).textContent = text; };
+
+// Which models this browser has already. WebLLM is fetched for that only when it has
+// stored something here before, so a first visit still downloads nothing.
+async function showDownloaded() {
+  try {
+    const stores = await indexedDB.databases?.() ?? [];
+    const kinds = [await caches.has('webllm/model') && 'cache', stores.some((d) => d.name === 'webllm/model') && 'indexeddb'].filter(Boolean);
+    const webllm = kinds.length ? await import(WEBLLM) : null;
+    for (const name of Object.keys(MODELS)) {
+      const id = webllm && await modelId(name);
+      let here = false;
+      for (const cacheBackend of kinds) here ||= await webllm.hasModelInCache(id, { ...webllm.prebuiltAppConfig, cacheBackend }).catch(() => false);
+      if (loading?.name !== name) setState(name, here ? t('state-ready') : t('state-get'));
+    }
+    for (const [name, store] of [[UPSCALER, 'upscale'], [DEPTH, 'depth']]) {
+      const here = await caches.has(store) && (await (await caches.open(store)).keys()).length > 0;
+      setState(name, here ? t('state-ready') : t('state-get'));
+    }
+  } catch (e) { console.warn('could not look for downloaded models', e); } // the State column stays as it was
 }
 
 // A suggestion only: the graphics chip's maker, 16-bit shaders and the largest
@@ -216,47 +253,77 @@ async function appConfig(webllm, id) {
   return { ...webllm.prebuiltAppConfig, cacheBackend: inCache ? 'cache' : 'indexeddb' };
 }
 
+// While a model downloads and loads, the button fills; the % and Stop are beside it.
 async function start() {
-  $('toggle').disabled = true;
+  loading = { control: new AbortController(), name: null };
+  const { signal } = loading.control;
+  go.set({ state: 'running' });
   try {
-    const name = chosen();
-    if (name === 'none' && !$('upscale').checked && !$('depth').checked) throw new Error(t('nothing-chosen'));
-    if (!engine && name !== 'none') {
-      status(t('starting'));
-      const webllm = await import(WEBLLM);
-      const id = await modelId(name);
-      engine = await webllm.CreateMLCEngine(id, {
-        appConfig: await appConfig(webllm, id),
-        initProgressCallback: ({ progress, text }) => {
-          const pct = Math.floor((progress ?? 0) * 100);
-          fill(pct);
-          status(/fetch|download/i.test(text ?? '') ? t('downloading', { percent: pct }) : t('loading', { percent: pct }));
-        },
-      });
-      loaded = name;
-    }
-    if ($('upscale').checked && !upscaler) upscaler = await loadUpscaler();
-    if ($('depth').checked && !depth) depth = await loadDepth();
+    const name = model, more = [...extras]; // a pick made while this loads counts from the next Join
+    if (name === 'none' && !more.length) throw new Error(t('nothing-chosen'));
+    status(t('starting'));
+    if (name !== 'none') { engine = await loadModel(name, signal); loaded = name; }
+    go.set({ state: 'running' });
+    if (more.includes(UPSCALER)) upscaler = await loadUpscaler(signal);
+    if (more.includes(DEPTH)) depth = await loadDepth(signal);
+    signal.throwIfAborted();
     sharing = true;
-    fill(null);
-    $('toggle').textContent = t('leave');
-    $('toggle').disabled = false;
+    go.label(t('leave'));
+    go.set({ state: 'idle' });
     $('jobs-section').hidden = false;
     connect();
   } catch (e) {
-    console.warn('could not start', e);
-    try { await engine?.unload(); } catch {}
-    engine = null;
-    fill(null);
-    status(t('cant-start', { error: String(e?.message ?? e).slice(0, 160) }));
-    $('toggle').disabled = false;
+    await unload();
+    go.set({ state: 'idle' });
+    if (signal.aborted) status(t('not-in-pool'));
+    else {
+      console.warn('could not start', e);
+      status(t('cant-start', { error: String(e?.message ?? e).slice(0, 160) }));
+    }
+  }
+  loading = null;
+  showDownloaded();
+}
+
+// Stop while it loads: the download is cut off. What is already here stays for next time.
+function stopLoading() {
+  go.set({ state: 'stopping' });
+  loading?.control.abort();
+}
+
+// unload() aborts WebLLM's downloads. The progress callback throws too: WebLLM looks at no
+// signal while it moves a downloaded model to the graphics chip.
+async function loadModel(name, signal) {
+  const webllm = await import(WEBLLM);
+  const id = await modelId(name);
+  const config = await appConfig(webllm, id);
+  signal.throwIfAborted();
+  const made = new webllm.MLCEngine({
+    appConfig: config,
+    initProgressCallback: ({ progress, text }) => {
+      signal.throwIfAborted();
+      const fetching = /fetch|download/i.test(text ?? '');
+      go.set({ state: 'running', percent: Math.floor((progress ?? 0) * 100) });
+      status(fetching ? t('downloading') : t('loading'));
+      if (loading) loading.name = name; // showDownloaded leaves this row alone meanwhile
+      setState(name, fetching ? t('state-busy') : t('state-ready'));
+    },
+  });
+  const halt = () => made.unload().catch(() => {});
+  signal.addEventListener('abort', halt);
+  try {
+    await made.reload(id);
+    signal.throwIfAborted();
+    return made;
+  } catch (e) {
+    await halt();
+    throw e;
+  } finally {
+    signal.removeEventListener('abort', halt);
   }
 }
 
-async function stop() {
-  sharing = false;
-  ws?.close(1000, 'stopped');
-  ws = null;
+async function unload() {
   try { engine?.interruptGenerate(); } catch {}
   try { await engine?.unload(); } catch {}
   engine = null;
@@ -265,8 +332,15 @@ async function stop() {
   upscaler = null;
   await depth?.session.release().catch(() => {});
   depth = null;
-  $('toggle').textContent = t('join');
-  $('toggle').disabled = false;
+}
+
+async function stop() {
+  sharing = false;
+  ws?.close(1000, 'stopped');
+  ws = null;
+  await unload();
+  go.label(t('join'));
+  go.set({ state: 'idle' });
   status(t('not-in-pool'));
 }
 
@@ -331,12 +405,12 @@ function thinkStripper() {
 
 // A file from the pool's list (the same file and SHA-256 the app checks): from
 // Cache Storage, else downloaded and checked first.
-async function listedFile(name, cacheName) {
-  const entry = (await (await fetch('/app/models')).json()).models.find((m) => m.name === name);
+async function listedFile(name, cacheName, signal) {
+  const entry = (await (await fetch('/app/models', { signal })).json()).models.find((m) => m.name === name);
   const url = `/app/files/${entry.file}`;
   const cache = await caches.open(cacheName);
   let res = await cache.match(url);
-  if (!res) { res = await fetch(url); if (!res.ok) throw new Error(`${name} ${res.status}`); }
+  if (!res) { res = await fetch(url, { signal }); if (!res.ok) throw new Error(`${name} ${res.status}`); }
   const bytes = new Uint8Array(await res.clone().arrayBuffer());
   const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((b) => b.toString(16).padStart(2, '0')).join('');
   if (hash !== entry.sha256) { await cache.delete(url); throw new Error(`the ${name} file does not match the list`); }
@@ -344,17 +418,17 @@ async function listedFile(name, cacheName) {
   return bytes;
 }
 
-async function loadUpscaler() {
+async function loadUpscaler(signal) {
   status(t('starting'));
-  const bytes = await listedFile(UPSCALER, 'upscale');
+  const bytes = await listedFile(UPSCALER, 'upscale', signal);
   const { default: init, WebUpscaler } = await import('/upscale/upscale.js');
   await init();
   return WebUpscaler.create(UPSCALER, bytes);
 }
 
-async function loadDepth() {
+async function loadDepth(signal) {
   status(t('starting'));
-  const bytes = await listedFile(DEPTH, 'depth');
+  const bytes = await listedFile(DEPTH, 'depth', signal);
   const ort = await import(ORT);
   ort.env.wasm.numThreads = 1;
   return { ort, session: await ort.InferenceSession.create(bytes, { executionProviders: ['wasm'] }) };
@@ -504,6 +578,7 @@ async function removeModels() {
     }
     await caches.delete('upscale');
     await caches.delete('depth');
+    await showDownloaded();
     status(t('removed'));
   } catch (e) {
     status(t('cant-remove', { error: String(e?.message ?? e).slice(0, 160) }));

@@ -22,8 +22,8 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-      - run: node vendor/check-text.mjs worker/public worker/public/join.html
-      - run: node vendor/check-text.mjs app/ui app/ui/index.html app/ui/app.js
+      - run: node vendor/check-text.mjs worker/public worker/public/join.html vendor/work.js
+      - run: node vendor/check-text.mjs app/ui app/ui/index.html app/ui/app.js vendor/work.js
       - run: node --check worker/src/index.js
   # Remove background (pool-core `cutout`, on in the macOS app): it builds, and one real
   # cutout with BiRefNet-lite, the file the pool serves, pinned by SHA-256 (src/models.js).

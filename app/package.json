@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "prepare-app": "node ../vendor/check-text.mjs ui ui/index.html ui/app.js && cp ../vendor/visualia.css ../vendor/pool.css ui/ && cp ../vendor/text.js ui/text.js",
+    "prepare-app": "node ../vendor/check-text.mjs ui ui/index.html ui/app.js ../vendor/work.js && cp ../vendor/visualia.css ../vendor/pool.css ../vendor/text.js ../vendor/list.js ../vendor/work.js ui/",
     "dev": "npm run prepare-app && tauri dev",
     "build": "npm run prepare-app && tauri build"
   },

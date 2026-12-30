@@ -33,10 +33,12 @@ const src = readFileSync(`${root}worker/src/index.js`, 'utf8');
 const CSP = [...src.match(/const CSP = \[([\s\S]*?)\]\.join/)[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]).join('; ');
 
 // What the pool would serve: the page with its CSP, the files from public/, the
-// copies the build makes (text.js, the style sheets), and the app routes.
+// copies the build makes (text.js, list.js, work.js, the style sheets), and the app routes.
 const files = {
   '/join': [`${pub}join.html`, 'text/html'],
   '/text.js': [`${root}vendor/text.js`, 'text/javascript'],
+  '/list.js': [`${root}vendor/list.js`, 'text/javascript'],
+  '/work.js': [`${root}vendor/work.js`, 'text/javascript'],
   '/visualia.css': [`${root}vendor/visualia.css`, 'text/css'],
   '/pool.css': [`${root}vendor/pool.css`, 'text/css'],
 };
@@ -80,9 +82,9 @@ await page.routeWebSocket(/\/connect$/, (ws) => {
 await page.goto(`${ORIGIN}/join`);
 await page.waitForSelector('#share:not([hidden])');
 assert.equal(await page.isDisabled('#toggle'), false, 'the page can join (WebGPU there)');
-await page.check('#m-none');
-await page.uncheck('#upscale');
-await page.check('#depth');
+await page.check('input[name=model][value=none]');
+await page.uncheck('input[name=extra][value=upscale-fast]');
+await page.check(`input[name=extra][value=${entry.name}]`);
 const t0 = Date.now();
 await page.click('#toggle');
 const m = await Promise.race([done, new Promise((_, no) => setTimeout(() => no(new Error(`no answer in 120 s; errors: ${errors.join(' | ')}`)), 120_000))]);

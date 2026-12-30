@@ -1,4 +1,8 @@
 // The window: the key, Join / Leave, and what the worker reports (no prompts).
+// list.js and work.js are copied in at build (vendor/), like text.js, which gives t and textReady.
+import { modelList } from './list.js';
+import { workButton } from './work.js';
+
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 const $ = (id) => document.getElementById(id);
@@ -8,6 +12,7 @@ let ready = false; // at least one model this app can serve is downloaded
 // ---- Ollama and the models -----------------------------------------------------
 let downloading = null; // { tag, percent }
 let models = []; // from the last check
+let memory = null; // this computer's, in GB; null when the app can't tell
 
 async function check() {
   const c = await invoke('check');
@@ -15,6 +20,7 @@ async function check() {
   $('have-ollama').hidden = !c.ollama;
   spaced($('machine'), [c.chip ?? '', t('memory', { gb: c.memory_gb ?? '?' }), c.mlx ? t('mlx') : '']);
   ready = !!c.ready;
+  memory = c.memory_gb ?? null;
   if (c.ollama) { models = c.models; drawModels(); }
   $('ollama-old').hidden = !c.ollama_old;
   if (c.ollama_old) $('ollama-old').textContent = t('ollama-old', { version: c.version, min: c.ollama_min });
@@ -24,58 +30,60 @@ async function check() {
   }
 }
 
-function drawModels() {
-  $('model-list').replaceChildren(...models.map((m) => {
-    const tr = document.createElement('tr');
-    const name = cell('name', m.label); // from the model list
-    // What it is for: the words are here, by the pool's name; none for a model the list doesn't know.
-    const purpose = t(`for-${m.name}`);
-    const what = cell('for quiet', purpose === `for-${m.name}` ? '' : purpose);
-    const state = cell('state', '');
-    if (m.here) {
-      state.append(t('model-ready'));
-      // Removing waits until the computer is out of the pool.
-      if (!inPool && !downloading) {
-        const x = link(t('model-remove'), () => removeModel(m.tag));
-        x.className = 'remove apart';
-        x.title = t('model-remove-label', { model: m.label });
-        x.setAttribute('aria-label', x.title);
-        state.append(x);
-      }
-    } else if (!m.fits) { state.classList.add('quiet'); state.textContent = t('model-needs', { gb: m.need_gb }); }
-    else if (!m.disk) { state.classList.add('quiet'); state.textContent = t('model-needs-disk', { gb: m.disk_gb }); }
-    else {
-      // Get is a button that fills while it downloads; its label stays, the % and Stop go beside it.
-      const size = m.gb < 1 ? t('size-mb', { mb: Math.round(m.gb * 1000) }) : t('size-gb', { gb: m.gb });
-      const get = document.createElement('button');
-      get.textContent = t('model-get', { size });
-      if (downloading?.tag === m.tag) {
-        const percent = downloading.percent ?? 0;
-        get.className = 'progress';
-        get.style.setProperty('--progress', `${percent}%`);
-        get.disabled = true;
-        const pct = document.createElement('span');
-        pct.className = 'apart';
-        pct.textContent = t('percent', { percent });
-        const stop = link(t('stop'), () => invoke('stop_download'));
-        stop.className = 'apart';
-        state.append(get, pct, stop);
-      } else {
-        get.disabled = !!downloading;
-        get.onclick = () => getModel(m.tag);
-        state.append(get);
-      }
-    }
-    tr.append(name, what, state);
-    return tr;
-  }));
+// What each model on the pool's list does, by its name there. Its name and line are in text.json.
+// A model this app doesn't know keeps the list's own label, has no line and stands last.
+const GROUPS = ['chat', 'decide', 'upscale', 'cutout', 'image', 'other'];
+const GROUP = {
+  'qwen3.5-9b': 'chat', 'gemma4-26b': 'chat', 'clef-flash': 'decide', 'upscale-fast': 'upscale', 'upscale-quality': 'upscale',
+  'birefnet-lite': 'cutout', 'chilloutmix': 'image',
+};
+const own = (text, key) => (text === key ? '' : text); // t() gives the key back when there are no words for it
+const size = (gb) => (gb < 1 ? t('size-mb', { mb: Math.round(gb * 1000) }) : t('size-gb', { gb }));
+let getting = null; // the button of the running download, updated in place
+
+function rowOf(m) {
+  const row = {
+    id: m.name, model: m, group: GROUP[m.name] ?? 'other',
+    name: own(t(`name-${m.name}`), `name-${m.name}`) || m.label, line: own(t(`line-${m.name}`), `line-${m.name}`),
+    facts: { download: size(m.gb), memory: m.need_gb ? t('size-gb', { gb: m.need_gb }) : '' },
+  };
+  row.work = t(`group-${row.group}`);
+  if (m.here) return { ...row, is: 'ready', state: t('state-ready') };
+  if (!m.fits) return { ...row, off: true, state: t('state-memory', { need: m.need_gb }), why: memory ? t('why-memory', { have: memory }) : '' };
+  if (downloading?.tag === m.tag) return { ...row, is: 'busy', state: t('state-busy') };
+  if (!m.disk) return { ...row, off: true, state: t('state-disk', { need: m.disk_gb }) }; // the app doesn't say how much is free
+  return { ...row, is: 'get', state: t('state-get') };
 }
 
-function cell(className, text) {
-  const td = document.createElement('td');
-  td.className = className;
-  td.textContent = text;
-  return td;
+function drawModels() {
+  getting = null;
+  const rows = models.map(rowOf).sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group));
+  $('model-list').replaceChildren(...(rows.length ? [modelList(rows, {
+    work: t('col-work'), model: t('col-model'), state: t('col-state'), label: t('models'),
+    columns: [{ key: 'download', head: t('col-download'), named: true }, { key: 'memory', head: t('col-memory'), named: true }],
+    action,
+  })] : []));
+}
+
+function action({ is, name, model: m }) {
+  if (is === 'ready') {
+    if (inPool || downloading) return null; // removing waits until the computer is out of the pool
+    const b = document.createElement('button');
+    Object.assign(b, { type: 'button', className: 'link', textContent: t('remove'), onclick: () => removeModel(m.tag) });
+    b.setAttribute('aria-label', `${t('remove')}: ${name}`);
+    return b;
+  }
+  if (is !== 'get' && is !== 'busy') return null;
+  const go = workButton({ t, label: t('get'), name, onRun: () => getModel(m.tag), onStop: stopDownload },
+    is === 'busy' ? { state: 'running', percent: downloading.percent ?? 0 } : { state: downloading ? 'off' : 'idle' });
+  if (is === 'busy') getting = go;
+  return go;
+}
+
+// The end comes back as a `download` event, which draws the list again.
+function stopDownload() {
+  if (getting) { getting.stop = 'asked'; getting.set({ state: 'stopping', percent: downloading?.percent ?? 0 }); }
+  invoke('stop_download');
 }
 
 // Values side by side with a wide space between them, no separator characters.
@@ -89,14 +97,6 @@ function spaced(el, parts) {
 }
 
 function note(text) { $('note').hidden = !text; $('note').textContent = text; }
-
-function link(text, onclick, off = false) {
-  const a = document.createElement('a');
-  a.href = '#'; a.textContent = text;
-  if (off) a.className = 'quiet';
-  a.onclick = (e) => { e.preventDefault(); if (!off) onclick(); };
-  return a;
-}
 
 async function removeModel(tag) {
   try { await invoke('remove_model', { tag }); await check(); }
@@ -115,9 +115,11 @@ listen('download', async ({ payload: d }) => {
     if (d.error && d.error !== 'stopped') note(t('download-failed', { error: d.error }));
     return;
   }
-  if (downloading?.percent === d.percent) return;
+  const going = downloading?.tag === d.tag && getting;
+  if (going && downloading.percent === d.percent) return;
   downloading = { tag: d.tag, percent: d.percent };
-  drawModels();
+  if (!going) drawModels();
+  else if (going.stop !== 'asked') going.set({ state: 'running', percent: d.percent ?? 0 }); // in place, so Stop stays under the pointer
 });
 
 $('get-ollama').onclick = (e) => { e.preventDefault(); invoke('open_get_ollama'); };

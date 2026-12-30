@@ -24,9 +24,7 @@
       </div>
       <div id="have-ollama" hidden>
         <h2 data-text="models"></h2>
-        <table class="pool models">
-          <tbody id="model-list"></tbody>
-        </table>
+        <div id="model-list"></div>
         <p class="quiet" id="machine"></p>
         <p class="quiet" id="note" hidden></p>
         <p id="ollama-old" hidden></p>
@@ -63,6 +61,6 @@
     </section>
   </main>
   <script src="text.js"></script>
-  <script src="app.js"></script>
+  <script type="module" src="app.js"></script>
 </body>
 </html>

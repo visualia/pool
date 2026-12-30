@@ -59,7 +59,7 @@ Ollama itself, and the picture and cutout helpers, are separate installs on the 
 | [`protocol/frames.md`](protocol/frames.md) | what goes over the wire, both directions. **Start here** |
 | [`app/`](app/README.md) | the Visualia Pool app and the `visualia-pool-cli` program (Rust, macOS, Windows and Linux) |
 | [`worker/`](worker/README.md) | `pool.visualia.space`: the join page (a browser tab can join too), sign-in, one pool per school |
-| `vendor/` | the style sheet and text helper, copied from visualia's `packages/` by `node vendor/sync.mjs`. Never edited here |
+| `vendor/` | the style sheets, text helper, model list and work button, copied from visualia's `packages/` by `node vendor/sync.mjs`. Never edited here |
 
 ## For IT
 

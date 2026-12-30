@@ -69,6 +69,7 @@ const CUTOUT_MS = 60_000;       // the whole job, model load included (the app s
 const DEPTH = new Set(MODELS.filter((m) => m.depth).map((m) => m.name));
 const DEPTH_OUT = 2_000_000;    // base64 characters back (a grey PNG at the picture's size)
 const DEPTH_MS = 60_000;        // the whole job, model download included
+const LEFT = 'caller left';
 const MAX_SCHEMA = 8_000;    // characters of JSON schema
 
 // ---- the gateway's door ---------------------------------------------------------
@@ -95,7 +96,8 @@ export class ForGateway extends WorkerEntrypoint {
     const pool = this.env.POOL.get(this.env.POOL.idFromName(school));
     const asked = new URL(request.url).pathname;
     const path = ['/decide', '/upscale', '/image', '/cutout', '/depth'].includes(asked) ? asked : '/job';
-    return pool.fetch(`https://pool${path}`, { method: 'POST', body: await request.text() });
+    // The signal goes along by hand: when the asker leaves, the Pool stops the job.
+    return pool.fetch(`https://pool${path}`, { method: 'POST', body: await request.text(), signal: request.signal });
   }
 }
 
@@ -300,6 +302,20 @@ export class Pool extends DurableObject {
     return free;
   }
 
+  // Sends one job and waits for its one answer (every kind but chat, which streams).
+  // If the asker leaves first, the job ends and the worker is told to stop.
+  one(request, free, frame, maxOut, ms) {
+    return new Promise((resolve) => {
+      const { id, kind, model } = frame;
+      const left = () => this.end(job, null, LEFT);
+      const job = { id, ws: free.ws, model, kind, maxOut, over: false, timer: null, reply: (answer) => { request.signal?.removeEventListener('abort', left); resolve(answer); } };
+      this.jobs.set(id, job);
+      request.signal?.addEventListener('abort', left);
+      free.ws.send(JSON.stringify({ type: 'job', ...frame }));
+      this.arm(job, ms);
+    });
+  }
+
   async decide(request) {
     const body = await request.json().catch(() => null);
     const model = String(body?.model ?? '');
@@ -308,14 +324,10 @@ export class Pool extends DurableObject {
     if (typeof body.state !== 'string' || !body.questions || typeof body.questions !== 'object') return json({ error: 'state and questions are needed' }, 400);
     if (body.state.length + JSON.stringify(body.questions).length > limit.prompt) return json({ error: 'too long for the pool' }, 413);
     const id = crypto.randomUUID();
+    if (request.signal?.aborted) return json({ error: LEFT }, 499);
     const free = this.take(model, id);
     if (!free) return json({ error: 'no worker online for this model' }, 503);
-    const answer = await new Promise((resolve) => {
-      const job = { id, ws: free.ws, model, kind: 'decide', reply: resolve, maxOut: limit.out, over: false, timer: null };
-      this.jobs.set(id, job);
-      free.ws.send(JSON.stringify({ type: 'job', id, kind: 'decide', model, state: body.state, questions: body.questions }));
-      this.arm(job, DECIDE_MS);
-    });
+    const answer = await this.one(request, free, { id, kind: 'decide', model, state: body.state, questions: body.questions }, limit.out, DECIDE_MS);
     return answer.error
       ? json({ error: answer.error }, 502)
       : json({ answers: answer.answers, usage: answer.usage, served_by: free.a.person, kind: free.a.kind ?? 'node' });
@@ -330,14 +342,10 @@ export class Pool extends DurableObject {
     if (image.length > UPSCALE_IN) return json({ error: 'picture too big for the pool' }, 413);
     const id = crypto.randomUUID();
     // Tabs offer only the fast one (join.html); the detailed one is 20x slower there.
+    if (request.signal?.aborted) return json({ error: LEFT }, 499);
     const free = this.take(model, id, model === 'upscale-fast');
     if (!free) return json({ error: 'no worker online for this model' }, 503);
-    const answer = await new Promise((resolve) => {
-      const job = { id, ws: free.ws, model, kind: 'upscale', reply: resolve, maxOut: UPSCALE_OUT, over: false, timer: null };
-      this.jobs.set(id, job);
-      free.ws.send(JSON.stringify({ type: 'job', id, kind: 'upscale', model, image }));
-      this.arm(job, UPSCALE_MS);
-    });
+    const answer = await this.one(request, free, { id, kind: 'upscale', model, image }, UPSCALE_OUT, UPSCALE_MS);
     return answer.error
       ? json({ error: answer.error }, 502)
       : json({ ...answer, served_by: free.a.person, kind: free.a.kind ?? 'node' });
@@ -362,14 +370,10 @@ export class Pool extends DurableObject {
     if (!image || !/^[A-Za-z0-9+/=]+$/.test(image)) return json({ error: 'image (base64) is needed' }, 400);
     if (image.length > UPSCALE_IN) return json({ error: 'picture too big for the pool' }, 413);
     const id = crypto.randomUUID();
+    if (request.signal?.aborted) return json({ error: LEFT }, 499);
     const free = this.take(model, id, tabOk);
     if (!free) return json({ error: 'no worker online for this model' }, 503);
-    const answer = await new Promise((resolve) => {
-      const job = { id, ws: free.ws, model, kind, reply: resolve, maxOut: out, over: false, timer: null };
-      this.jobs.set(id, job);
-      free.ws.send(JSON.stringify({ type: 'job', id, kind, model, image }));
-      this.arm(job, ms);
-    });
+    const answer = await this.one(request, free, { id, kind, model, image }, out, ms);
     return answer.error
       ? json({ error: answer.error }, 502)
       : json({ ...answer, served_by: free.a.person, kind: free.a.kind ?? 'node' });
@@ -395,14 +399,10 @@ export class Pool extends DurableObject {
     const negative = typeof body.negative === 'string' ? body.negative.trim() : null;
     if (negative != null && (negative.length > 200 || /[\u0000-\u001f\u007f]/.test(negative))) return json({ error: 'negative: one line, at most 200 characters' }, 422);
     const id = crypto.randomUUID();
+    if (request.signal?.aborted) return json({ error: LEFT }, 499);
     const free = this.take(model, id, false); // tabs draw nothing
     if (!free) return json({ error: 'no worker online for this model' }, 503);
-    const answer = await new Promise((resolve) => {
-      const job = { id, ws: free.ws, model, kind: 'image', reply: resolve, maxOut: IMAGE_OUT, over: false, timer: null };
-      this.jobs.set(id, job);
-      free.ws.send(JSON.stringify({ type: 'job', id, kind: 'image', model, prompt, width, height, ...(seed == null ? {} : { seed }), ...(negative == null ? {} : { negative }) }));
-      this.arm(job, IMAGE_MS);
-    });
+    const answer = await this.one(request, free, { id, kind: 'image', model, prompt, width, height, ...(seed == null ? {} : { seed }), ...(negative == null ? {} : { negative }) }, IMAGE_OUT, IMAGE_MS);
     return answer.error
       ? json({ error: answer.error }, 502)
       : json({ ...answer, served_by: free.a.person, kind: free.a.kind ?? 'node' });
@@ -477,7 +477,9 @@ export class Pool extends DurableObject {
     const job = { id, ws, model, maxOut: limit.out, writer: writable.getWriter(), chars: 0, deltas: 0, timer: null, over: false, until: Date.now() + WORKING_MS };
     this.jobs.set(id, job);
     // The asker left (the gateway cancelled the stream): stop the worker.
-    job.writer.closed.catch(() => this.end(job, null, 'caller left'));
+    job.writer.closed.catch(() => this.end(job, null, LEFT));
+    // The stream notices only at the next word; the signal also tells while the worker is still reading the prompt.
+    request.signal?.addEventListener('abort', () => this.end(job, null, LEFT));
 
     ws.send(JSON.stringify({
       type: 'job', id, model, messages,
@@ -590,7 +592,8 @@ export class Pool extends DurableObject {
   }
 
   // Ends a job once: done (error null), failed (error: the stream ends with
-  // pool_error, and the worker is told to stop), or the caller left.
+  // pool_error, and the worker is told to stop), or the caller left (the worker
+  // is told to stop, and nothing is counted as failed).
   end(job, error, callerLeft = null) {
     if (job.over) return;
     if (error) this.miss(job.kind ?? 'chat', job.model, 'failed');
@@ -598,11 +601,11 @@ export class Pool extends DurableObject {
     if (job.reply) {
       job.over = true;
       this.jobs.delete(job.id);
-      job.reply(error ? { error } : job.result);
+      job.reply(error || callerLeft ? { error: error ?? callerLeft } : job.result);
       try {
         const a = job.ws.deserializeAttachment() ?? {};
         if (a.job === job.id) { a.job = null; job.ws.serializeAttachment(a); }
-        if (error) job.ws.send(JSON.stringify({ type: 'cancel', id: job.id }));
+        if (error || callerLeft) job.ws.send(JSON.stringify({ type: 'cancel', id: job.id }));
       } catch {}
       return;
     }
