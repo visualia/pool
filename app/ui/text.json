@@ -12,6 +12,7 @@
   "for-upscale-fast": "Makes pictures four times larger.",
   "for-upscale-quality": "Makes pictures four times larger, with more detail, slower.",
   "for-chilloutmix": "Pictures from a prompt, a 2023 community model.",
+  "for-birefnet-lite": "Removes the background from pictures.",
   "size-gb": "{gb} GB",
   "size-mb": "{mb} MB",
   "model-ready": "Ready",

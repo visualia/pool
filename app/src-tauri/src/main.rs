@@ -82,11 +82,11 @@ fn pool() -> String {
 // The model list as it stands (debug builds: plus a small one from
 // VISUALIA_TEST_GET, "name=tag", to test downloads without pulling gigabytes).
 fn listed(state: &Worker) -> Vec<core::Model> {
-    #[allow(unused_mut)]
     let mut list = state.list.lock().unwrap().clone();
+    list.retain(|m| !m.cutout || native::CUTOUT); // not offered where this build can't run it
     #[cfg(debug_assertions)]
     if let Some((n, t)) = std::env::var("VISUALIA_TEST_GET").ok().and_then(|v| v.split_once('=').map(|(a, b)| (a.to_string(), b.to_string()))) {
-        list.push(core::Model { name: n.clone(), label: n, tag: t, from: None, ctx: None, gb: 0.5, need_gb: 0, file: None, image: None });
+        list.push(core::Model { name: n.clone(), label: n, tag: t, from: None, ctx: None, gb: 0.5, need_gb: 0, file: None, image: None, cutout: false });
     }
     list
 }

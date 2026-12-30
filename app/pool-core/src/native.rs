@@ -24,6 +24,9 @@ use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::tungstenite::{client::IntoClientRequest, protocol::CloseFrame, Message};
 use tokio_util::sync::CancellationToken;
 
+// Can this build remove backgrounds? The macOS app can; Windows and Linux are built without ONNX Runtime.
+pub const CUTOUT: bool = cfg!(feature = "cutout");
+
 pub struct Config {
     pub pool: String,                  // https://pool.visualia.space
     pub ollama: String,                // http://127.0.0.1:11434
@@ -52,10 +55,10 @@ impl Config {
             .collect()
     }
 
-    // The background removers this computer can run: built with `cutout`
+    // The background removers this computer can run: built with `cutout` (CUTOUT)
     // and the model file downloaded.
     pub fn cutouts_here(&self) -> Vec<String> {
-        let Some(dir) = self.files_dir().filter(|_| cfg!(feature = "cutout")) else { return vec![] };
+        let Some(dir) = self.files_dir().filter(|_| CUTOUT) else { return vec![] };
         self.cutouts.iter()
             .filter(|m| m.file.as_ref().is_some_and(|(f, _)| dir.join(f).is_file()))
             .map(|m| m.name.clone())

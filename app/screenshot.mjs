@@ -27,7 +27,7 @@ const server = createServer(async (req, res) => {
 await new Promise((r) => server.once('listening', r));
 
 const memory = 24;
-const models = MODELS.filter((m) => !m.image && !m.cutout).map((m) => ({
+const models = MODELS.filter((m) => !m.image && !m.depth) /* the app never lists depth: it runs in tabs */.map((m) => ({
   name: m.name, label: m.label, tag: m.tag ?? m.name, gb: m.gb, need_gb: m.need_gb,
   fits: m.need_gb <= memory, disk: true, disk_gb: Math.ceil(m.gb * 1.1 + 10),
   here: ['qwen3.5-9b', 'upscale-fast'].includes(m.name),
