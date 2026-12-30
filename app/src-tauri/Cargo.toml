@@ -9,7 +9,7 @@ license = "MIT"
 name = "visualia-pool"
 path = "src/main.rs"
 
-# The course key: the macOS keychain, the Windows Credential Manager.
+# The course key: the macOS keychain, the Windows Credential Manager, the Linux desktop's Secret Service.
 # Remove background (pool-core `cutout`) on macOS only: Windows has not been built with ONNX Runtime yet.
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3", features = ["apple-native"] }
@@ -17,6 +17,9 @@ pool-core = { path = "../pool-core", features = ["cutout"] }
 
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

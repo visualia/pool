@@ -98,11 +98,84 @@ jobs:
             Expand-Archive $zip -DestinationPath "models/$m" -Force
           }
       - run: cargo build --release -p pool-core
-      - run: cargo build --release -p visualia-pool
+      # The app through its own build command: it copies the styles and text.js into the window.
+      - run: npm ci --ignore-scripts
+        working-directory: .
+      - run: npm run build -w app -- --no-bundle
+        working-directory: .
+        shell: bash
+        env:
+          npm_config_script_shell: C:\Program Files\Git\bin\bash.exe
+      - name: Open the app and take a picture of the screen
+        shell: pwsh
+        run: |
+          $app = Start-Process target/release/visualia-pool.exe -PassThru
+          Start-Sleep 25
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $img = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($img).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $img.Save("$env:RUNNER_TEMP/window-windows.png")
+          if ($app.HasExited) { throw "the app stopped with $($app.ExitCode)" }
+          Stop-Process -Id $app.Id
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: window-windows
+          path: ${{ runner.temp }}/window-windows.png
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         with:
           name: visualia-pool-windows
           path: |
             app/target/release/visualia-pool-cli.exe
             app/target/release/visualia-pool.exe
+          retention-days: 14
+  # Linux (x86_64): one AppImage, built on the oldest Ubuntu here so it runs on newer systems too.
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libdbus-1-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev patchelf xdg-utils xvfb imagemagick
+      - name: Fetch the upscaler's ONNX files
+        working-directory: app/upscale
+        run: |
+          mkdir -p models
+          for pair in real_esrgan_general_x4v3=fc094329b24a00c936ebc1cc4c51bc59633e7dc36f4a553344342171cbd3c7cf \
+                      real_esrgan_x4plus=05aa31323c6a7e831493171cac970e398697709cae7e7ae8e0760e6da4d64ca4; do
+            m=${pair%%=*}; sha=${pair#*=}
+            curl -sSfL -o models/$m.zip "https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/$m/releases/v0.66.0/$m-onnx-float.zip"
+            echo "$sha  models/$m.zip" | sha256sum -c
+            unzip -q -o models/$m.zip -d models/$m
+          done
+      - run: npm ci --ignore-scripts
+      - run: npm run build -w app -- --bundles appimage --config '{"bundle":{"createUpdaterArtifacts":false}}'
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: 1
+      - run: mv app/target/release/bundle/appimage/*.AppImage "$RUNNER_TEMP/visualia-pool.AppImage"
+      - name: Open the app and take a picture of the screen
+        run: |
+          xvfb-run -s "-screen 0 800x1000x24" bash -c '
+            "$RUNNER_TEMP/visualia-pool.AppImage" & app=$!
+            sleep 25
+            import -window root "$RUNNER_TEMP/window-linux.png"
+            kill -0 $app || { echo "the app stopped"; exit 1; }
+            kill $app'
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: window-linux
+          path: ${{ runner.temp }}/window-linux.png
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: visualia-pool-linux
+          path: ${{ runner.temp }}/visualia-pool.AppImage
           retention-days: 14

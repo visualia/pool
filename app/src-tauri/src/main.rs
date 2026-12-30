@@ -15,7 +15,7 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 use pool_core::{core, native};
 
-// The course key lives in the macOS keychain (Windows: Credential Manager),
+// The course key lives in the macOS keychain (Windows: Credential Manager; Linux: Secret Service),
 // never in a file. The window can save it and forget it, not read it.
 const SERVICE: &str = "space.visualia.pool";
 const ACCOUNT: &str = "course-key";
@@ -125,13 +125,20 @@ fn free_disk_gb() -> Option<f64> {
     Some(kb * 1024.0 / 1e9)
 }
 
-// The computer's memory in GB (macOS: hw.memsize; Windows: Win32_ComputerSystem).
+// The computer's memory in GB (macOS: hw.memsize; Windows: Win32_ComputerSystem; Linux: MemTotal).
 #[cfg(windows)]
 fn memory_gb() -> Option<u64> {
     let bytes: f64 = powershell("(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory")?.parse().ok()?;
     Some((bytes / 1024f64.powi(3)).round() as u64)
 }
-#[cfg(not(windows))]
+// Linux counts without what the kernel keeps, a little under the installed memory: rounded up to an even number.
+#[cfg(target_os = "linux")]
+fn memory_gb() -> Option<u64> {
+    let info = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let kb: f64 = info.lines().find(|l| l.starts_with("MemTotal:"))?.split_whitespace().nth(1)?.parse().ok()?;
+    Some((kb / 1024f64.powi(2) / 2.0).ceil() as u64 * 2)
+}
+#[cfg(target_os = "macos")]
 fn memory_gb() -> Option<u64> {
     let out = std::process::Command::new("/usr/sbin/sysctl").args(["-n", "hw.memsize"]).output().ok()?;
     let bytes: u64 = String::from_utf8_lossy(&out.stdout).trim().parse().ok()?;
@@ -144,7 +151,13 @@ fn memory_gb() -> Option<u64> {
 fn chip_name() -> Option<String> {
     powershell("(@((Get-CimInstance Win32_Processor).Name) + @((Get-CimInstance Win32_VideoController).Name) | ForEach-Object { $_.Trim() }) -join ', '")
 }
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn chip_name() -> Option<String> {
+    let info = std::fs::read_to_string("/proc/cpuinfo").ok()?;
+    let name = info.lines().find(|l| l.starts_with("model name"))?.split_once(':')?.1.trim().to_string();
+    (!name.is_empty()).then_some(name)
+}
+#[cfg(target_os = "macos")]
 fn chip_name() -> Option<String> {
     let out = std::process::Command::new("/usr/sbin/sysctl").args(["-n", "machdep.cpu.brand_string"]).output().ok()?;
     let name = String::from_utf8_lossy(&out.stdout).trim().to_string();
