@@ -90,19 +90,15 @@ found update without a click.
 
 ## Publish a release
 
-```sh
-TAURI_SIGNING_PRIVATE_KEY=~/.config/visualia/pool-updater.key TAURI_SIGNING_PRIVATE_KEY_PASSWORD= npm run build
-node publish-update.mjs --notes "what changed"     # to R2, then latest.json
-```
-
-Windows and Linux: download `visualia-pool-windows` and `visualia-pool-linux` from the CI run, look at the pictures of
-their windows (`window-windows`, `window-linux`), then:
+Download `visualia-pool-macos`, `visualia-pool-windows` and `visualia-pool-linux` from the CI run of the release commit, look
+at the pictures of the windows (`window-windows`, `window-linux`), then publish all three at once:
 
 ```sh
-node publish-downloads.mjs --windows visualia-pool.exe --linux visualia-pool.AppImage
+node publish-update.mjs --mac "Visualia Pool.app.tar.gz" --windows visualia-pool-setup.exe \
+  --linux visualia-pool.AppImage --notes "what changed"     # signs, uploads to R2, then latest.json
 ```
 
 The private key is on the teacher's work Mac only, outside the repo. Losing it means installed apps can't update
 again. To test against `wrangler dev` instead of the live pool, build with
 `--debug --config '{"version":"0.2.90","plugins":{"updater":{"endpoints":["http://127.0.0.1:8787/app/update/{{target}}/{{arch}}/{{current_version}}"],"dangerousInsecureTransportProtocol":true}}}'`
-and publish with `--debug --local`.
+and publish with `--local`.
