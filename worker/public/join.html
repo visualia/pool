@@ -584,7 +584,7 @@ function addRow(model) {
   const row = document.createElement('tr');
   row.className = 'running';
   const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  for (const [text, cls] of [[time, 'clock'], [model, ''], ['', 'n'], ['', 'n']]) { const td = document.createElement('td'); td.textContent = text; td.className = cls; row.append(td); }
+  for (const [text, cls] of [[time, 'clock'], [LISTED.find((m) => m.name === model)?.label ?? model, ''], ['', 'n'], ['', 'n']]) { const td = document.createElement('td'); td.textContent = text; td.className = cls; row.append(td); }
   $('job-rows').prepend(row);
   while ($('job-rows').children.length > 50) $('job-rows').lastChild.remove();
   return row;
