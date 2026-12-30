@@ -86,7 +86,7 @@ fn listed(state: &Worker) -> Vec<core::Model> {
     list.retain(|m| !m.cutout || native::CUTOUT); // not offered where this build can't run it
     #[cfg(debug_assertions)]
     if let Some((n, t)) = std::env::var("VISUALIA_TEST_GET").ok().and_then(|v| v.split_once('=').map(|(a, b)| (a.to_string(), b.to_string()))) {
-        list.push(core::Model { name: n.clone(), label: n, tag: t, from: None, ctx: None, gb: 0.5, need_gb: 0, file: None, image: None, cutout: false });
+        list.push(core::Model { name: n.clone(), label: n, work: String::new(), line: String::new(), pull: None, tag: t, from: None, ctx: None, gb: 0.5, need_gb: 0, file: None, image: None, cutout: false });
     }
     list
 }
@@ -188,7 +188,7 @@ async fn check(app: AppHandle, state: State<'_, Worker>) -> Result<serde_json::V
         None => is_here(&m.tag),
     };
     let models: Vec<_> = list.iter().map(|m| serde_json::json!({
-        "name": m.name, "label": m.label, "tag": m.tag, "gb": m.gb, "need_gb": m.need_gb,
+        "name": m.name, "label": m.label, "work": m.work, "line": m.line, "tag": m.tag, "gb": m.gb, "need_gb": m.need_gb,
         "fits": core::fits_memory(memory, m.need_gb), "disk": core::fits_disk(disk, m.gb),
         "disk_gb": (m.gb * 1.1 + core::KEEP_FREE_GB).ceil(), "here": here(m),
     })).collect();
@@ -246,14 +246,21 @@ fn get_model(app: AppHandle, tag: String) -> Result<(), String> {
         let http = native::http();
         // A file from the pool (an upscaler); a made model (Clef-flash):
         // download its base, then make it with its context length.
-        let result = match (&m.file, &m.from, m.ctx) {
-            (Some((file, sha)), _, _) => match files_dir(&app) {
+        // A model on our own address comes as it is and gets its usual name.
+        let result = match (&m.file, &m.pull, &m.from, m.ctx) {
+            (Some((file, sha)), _, _, _) => match files_dir(&app) {
                 Some(dir) => native::download_file(&http, &pool(), file, sha, core::byte_limit(m.gb), &dir, stop, move |p| {
                     let _ = window.emit("download", serde_json::json!({ "tag": t, "percent": p }));
                 }).await,
                 None => Err("no folder for files".into()),
             },
-            (None, Some(from), Some(ctx)) => match native::pull(&http, OLLAMA, from, core::byte_limit(m.gb), stop, move |p| {
+            (None, Some(ours), _, _) => match native::pull(&http, OLLAMA, ours, core::byte_limit(m.gb), stop, move |p| {
+                let _ = window.emit("download", serde_json::json!({ "tag": t, "percent": p }));
+            }).await {
+                Ok(()) => native::rename(&http, OLLAMA, ours, &tag).await,
+                Err(e) => Err(e),
+            },
+            (None, None, Some(from), Some(ctx)) => match native::pull(&http, OLLAMA, from, core::byte_limit(m.gb), stop, move |p| {
                 let _ = window.emit("download", serde_json::json!({ "tag": t, "percent": p }));
             }).await {
                 Ok(()) => native::create(&http, OLLAMA, &tag, from, ctx).await,

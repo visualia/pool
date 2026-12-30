@@ -12,13 +12,13 @@ through the `ForGateway` service binding. The frames are in [`../protocol/frames
 | `POST /login`, `POST /logout`, `GET /me` | the course key in, a signed cookie out |
 | `GET /connect` | the WebSocket a worker (tab, app or program) joins with |
 | `GET /status` | what the signed-in person's school pool is doing now, as JSON (see Status below) |
-| `GET /app/models` | the model list (`src/models.js`); the app checks it against its own limits |
+| `GET /app/models` | the model list (`src/models.json`); the app checks it against its own limits |
 | `GET /app/update/<target>/<arch>/<version>` | the update manifest when a newer app exists, else 204 |
 | `GET /app/files/<name>` | updates and model files, from the R2 bucket `visualia-pool-app` |
 | `GET /app/download/<target>-<arch>` | a redirect to the newest app for that platform (`darwin-aarch64`), else 404 |
 
 The `/app/` routes need no sign-in: the app checks each update's signature and each file's SHA-256. Changing
-`src/models.js` needs a deploy here, not an app update.
+`src/models.json` needs a deploy here, not an app update.
 
 ## Status
 
@@ -58,3 +58,15 @@ Locally it needs `worker/.dev.vars` with `SESSION_SECRET=<any long random text>`
   `DEPTH_DATA`.
 - `node meter.mjs [model] [runs]`: a model's energy on a fixed prompt, on a Mac. It waits a minute, and for the GPU to
   be under 60 °C, before each run.
+
+## Models
+
+Every model is in `src/models.json`: its name and line on screen, what it is for, its size, where the app and the
+browser get it. The server, the app and the Join page read that one file.
+
+To add or change one: edit `src/models.json`, run `node built-in.mjs` (the app's own copy, for when the pool can't be
+reached), `npm test`, `npm run check-models` (every file on the list is on the server), then deploy.
+
+`node publish-model.mjs <name>` copies a model's file from its `source` to our storage, checked against its SHA-256.
+For chat models it can also copy everything Ollama or the browser needs, but that is off: they still come from
+ollama.com and Hugging Face (`"ours": false`), and `models.visualia.space` is not set up (`wrangler.jsonc`).

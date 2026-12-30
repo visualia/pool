@@ -49,7 +49,7 @@ computer.
 | [Browser page](worker/public/join.html) | JavaScript, no framework | WebLLM on WebGPU for chat, WebAssembly for images |
 | [Server](worker/README.md) | JavaScript on Cloudflare Workers | none, it only passes work on |
 
-The models on offer are listed in [`worker/src/models.js`](worker/src/models.js). To build, test or release, see the
+The models on offer are listed in [`worker/src/models.json`](worker/src/models.json). To build, test or release, see the
 [app](app/README.md) and [server](worker/README.md) READMEs. The studio that sends the work is
 [visualia/visualia](https://github.com/visualia/visualia).
 

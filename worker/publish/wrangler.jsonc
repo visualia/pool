@@ -1,0 +1,11 @@
+{
+  // Not a deployed Worker: publish-model.mjs runs it with `wrangler dev --remote`, so model files go from
+  // their source to R2 inside Cloudflare, not through your own connection. It ends with the script.
+  "name": "visualia-pool-publish",
+  "account_id": "dc1ee8d72a1fb7da857c46479a8503b8",
+  "main": "copy.js",
+  "workers_dev": false,
+  "compatibility_date": "2026-07-08",
+  "limits": { "cpu_ms": 300000 },
+  "r2_buckets": [{ "binding": "APP", "bucket_name": "visualia-pool-app", "preview_bucket_name": "visualia-pool-app" }]
+}

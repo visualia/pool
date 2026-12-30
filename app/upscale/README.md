@@ -30,7 +30,7 @@ shasum -a 256 *.zip
 
 ```sh
 ./build-web.sh   # WebAssembly + glue into worker/public/upscale/, weights into weights/
-node publish-weights.mjs            # R2 visualia-pool-app/files/<name> (checks the SHA-256s in worker/src/models.js)
+node publish-weights.mjs            # R2 visualia-pool-app/files/<name> (checks the SHA-256s in worker/src/models.json)
 node publish-weights.mjs --local --persist-to <dir>   # wrangler dev's R2
 ```
 

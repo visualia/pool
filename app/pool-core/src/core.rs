@@ -310,7 +310,7 @@ pub fn usage(prompt_tokens: Option<u64>, completion_tokens: Option<u64>, energy:
 
 // ---- the model list -----------------------------------------------------------------
 // One list says what the app can download and what it serves to the pool. The
-// pool sends it (GET /app/models, worker/src/models.js), so models can change
+// pool sends it (GET /app/models, worker/src/models.json), so models can change
 // without an app update; the copy below is used when the pool can't be reached.
 // Whatever the pool sends must pass the hard limits here, which only an app
 // update can change. Nothing is ever downloaded or removed without a click.
@@ -321,6 +321,9 @@ pub struct Model {
     pub name: String,         // the pool's name, e.g. "qwen3.5-9b"
     pub label: String,        // what people read, e.g. "Qwen 3.5 (9B)"
     pub tag: String,          // the Ollama tag served, e.g. "qwen3.5:9b"
+    pub work: String,         // what it is for: "chat", "upscale"… (the window groups by it)
+    pub line: String,         // one line about it, may be empty
+    pub pull: Option<String>, // where Ollama downloads it from: our address (REGISTRY); None: `from` or `tag`
     pub from: Option<String>, // made from this download (with `ctx`), else `tag` is downloaded
     pub ctx: Option<u64>,     // the context length it is made with
     pub gb: f64,              // download size
@@ -376,18 +379,15 @@ pub const MAX_MODEL_GB: f64 = 24.0;
 pub const KEEP_FREE_GB: f64 = 10.0; // disk left free after a download
 const SIZE_SLACK: f64 = 1.1; // a download may be at most 10% bigger than listed
 
-// The built-in copy (sizes from Ollama's and Hugging Face's manifests, 2026-11-02).
+// The built-in copy of the pool's list, for when the pool can't be reached (made by worker/built-in.mjs).
 pub fn built_in_models() -> Vec<Model> {
-    check_list(&json!({ "models": [
-        { "name": "qwen3.5-9b", "label": "Qwen 3.5 (9B)", "tag": "qwen3.5:9b", "gb": 7.6, "need_gb": 16 },
-        { "name": "gemma4-26b", "label": "Gemma 4 (26B)", "tag": "gemma4:26b", "gb": 16.1, "need_gb": 32 },
-        { "name": "clef-flash", "label": "Clef-flash (decisions)", "tag": "clef-flash-8k",
-          "from": "hf.co/bartowski/Cloudflare_clef-flash-GGUF:Q4_K_M", "ctx": 8192, "gb": 7.0, "need_gb": 16 },
-        { "name": "upscale-fast", "label": "Upscaler, fast", "file": "real_esrgan_general_x4v3.bpk",
-          "sha256": "f08da56b06348a0cb6946244262cd8fa7b2c2ce63e98d47b5d60f086d4f965f1", "gb": 0.005, "need_gb": 8 },
-        { "name": "upscale-quality", "label": "Upscaler, detailed", "file": "real_esrgan_x4plus.bpk",
-          "sha256": "7ffa94e4d274d0d9c91fa3ae452fb41cd1a36df55fa053e2d897683a4d8dc612", "gb": 0.067, "need_gb": 8 },
-    ] })).0
+    check_list(&serde_json::from_str(include_str!("models.json")).unwrap_or_default()).0
+}
+
+// A model on our own address, the only registry the list may name: "models.visualia.space/pool/qwen3.5:9b".
+pub const REGISTRY: &str = "models.visualia.space/pool/";
+fn good_pull(p: &str) -> bool {
+    p.strip_prefix(REGISTRY).is_some_and(|rest| !rest.contains('/') && good_tag(rest))
 }
 
 // An Ollama library tag ("qwen3.5:9b") or a Hugging Face GGUF ("hf.co/owner/repo:Q4_K_M").
@@ -412,6 +412,8 @@ pub fn check_list(v: &Value) -> (Vec<Model>, Vec<String>) {
             let name = s("name").filter(|n| n.len() <= 40 && !n.is_empty() && n.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || ".-".contains(c))).ok_or("bad name")?;
             if kept.iter().any(|k| k.name == name) { return Err(format!("{name}: twice")); }
             let label = s("label").filter(|l| !l.trim().is_empty() && l.chars().count() <= 40 && !l.chars().any(char::is_control)).ok_or(format!("{name}: bad label"))?;
+            let short = |k: &str, max: usize| s(k).filter(|l| l.chars().count() <= max && !l.chars().any(char::is_control)).unwrap_or_default();
+            let (work, line) = (short("work", 20), short("line", 120));
             if let Some(f) = m.get("file").filter(|f| !f.is_null()) {
                 let file = f.as_str().filter(|f| good_file(f)).ok_or(format!("{name}: bad file"))?.to_string();
                 let sha = s("sha256").filter(|h| h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())).ok_or(format!("{name}: bad sha256"))?;
@@ -421,18 +423,19 @@ pub fn check_list(v: &Value) -> (Vec<Model>, Vec<String>) {
                 let cutout = m["cutout"].as_bool() == Some(true);
                 if cutout && image.is_some() { return Err(format!("{name}: a picture model or a background remover, not both")); }
                 if cutout != file.ends_with(".onnx") { return Err(format!("{name}: a background remover is an .onnx file, and only it")); }
-                return Ok(Model { name, label, tag: format!("file:{file}"), from: None, ctx: None, gb, need_gb, file: Some((file, sha)), image, cutout });
+                return Ok(Model { name, label, work, line, pull: None, tag: format!("file:{file}"), from: None, ctx: None, gb, need_gb, file: Some((file, sha)), image, cutout });
             }
             if m.get("image").is_some_and(|i| !i.is_null()) { return Err(format!("{name}: a picture model needs a file")); }
             if m["cutout"].as_bool() == Some(true) { return Err(format!("{name}: a background remover needs a file")); }
             let tag = s("tag").filter(|t| good_tag(t)).ok_or(format!("{name}: bad tag"))?;
+            let pull = match m.get("pull") { None | Some(Value::Null) => None, Some(p) => Some(p.as_str().filter(|p| good_pull(p)).ok_or(format!("{name}: bad pull"))?.to_string()) };
             let from = match m.get("from") { None | Some(Value::Null) => None, Some(f) => Some(f.as_str().filter(|f| good_tag(f)).ok_or(format!("{name}: bad from"))?.to_string()) };
             let ctx = match m.get("ctx") { None | Some(Value::Null) => None, Some(c) => Some(c.as_u64().filter(|c| (2048..=32768).contains(c)).ok_or(format!("{name}: bad ctx"))?) };
             if from.is_some() != ctx.is_some() { return Err(format!("{name}: from and ctx go together")); }
             if from.is_some() && tag.contains('/') { return Err(format!("{name}: a made model needs a plain tag")); }
             let gb = m["gb"].as_f64().filter(|g| *g > 0.0 && *g <= MAX_MODEL_GB).ok_or(format!("{name}: size missing or over {MAX_MODEL_GB} GB"))?;
             let need_gb = m["need_gb"].as_u64().filter(|n| *n <= 512).ok_or(format!("{name}: bad need_gb"))?;
-            Ok(Model { name, label, tag, from, ctx, gb, need_gb, file: None, image: None, cutout: false })
+            Ok(Model { name, label, work, line, pull, tag, from, ctx, gb, need_gb, file: None, image: None, cutout: false })
         })();
         match why { Ok(m) => kept.push(m), Err(e) => dropped.push(format!("model {i}: {e}")) }
     }
@@ -588,7 +591,8 @@ mod tests {
         assert_eq!(dropped.len(), 2);
         assert_eq!(kept[0].tag, "file:a_b.bpk");
         assert!(served(&kept).is_empty());
-        assert_eq!(built_in_models().len(), 5);
+        assert_eq!(built_in_models().len(), 7);
+        assert!(built_in_models().iter().all(|m| !m.work.is_empty() && !m.line.is_empty()));
     }
 
     #[test]
@@ -714,6 +718,10 @@ mod tests {
         assert!(bad("name", json!("Qwen 9B")), "name not a pool name");
         assert!(bad("label", json!("a\nb")), "control characters");
         assert!(bad("from", json!("hf.co/a/b:q")), "from without ctx");
+        assert!(!bad("pull", json!("models.visualia.space/pool/a:b")));
+        for p in ["example.com/pool/a:b", "models.visualia.space/pool/../a:b", "models.visualia.space/pool/a/b:c", "http://models.visualia.space/pool/a:b", "a:b"] {
+            assert!(bad("pull", json!(p)), "{p}");
+        }
         assert!(!bad("tag", json!("hf.co/bartowski/Some_Model-GGUF:Q4_K_M")));
         let many: Vec<Value> = (0..12).map(|i| json!({ "name": format!("m{i}"), "label": "M", "tag": format!("m{i}:1b"), "gb": 1.0, "need_gb": 8 })).collect();
         let (kept, dropped) = check_list(&json!({ "models": many }));

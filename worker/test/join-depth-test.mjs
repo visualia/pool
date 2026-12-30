@@ -14,7 +14,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import { chromium } from 'playwright';
-import { MODELS } from '../src/models.js';
+import { MODELS, browserList } from '../src/lists.js';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 // The study's model and pictures, in the research checkout beside this one (or DEPTH_DATA).
@@ -27,7 +27,7 @@ if (!existsSync(MODEL) || !existsSync(PICTURE)) {
   console.log('join-depth-test: skipped (model or picture not here)');
   process.exit(0);
 }
-const entry = MODELS.find((m) => m.depth);
+const entry = MODELS.find((m) => m.work === 'depth');
 const src = readFileSync(`${root}worker/src/index.js`, 'utf8');
 const CSP = [...src.match(/const CSP = \[([\s\S]*?)\]\.join/)[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]).join('; ');
 
@@ -52,7 +52,7 @@ page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
 await page.route(`${ORIGIN}/**`, (route) => {
   const path = new URL(route.request().url()).pathname;
   if (path === '/me') return route.fulfill({ json: { person: 'test-person', school: 'test' } });
-  if (path === '/app/models') return route.fulfill({ json: { models: MODELS } });
+  if (path === '/models') return route.fulfill({ json: { models: browserList() } });
   if (path === `/app/files/${entry.file}`) return route.fulfill({ body: readFileSync(MODEL), contentType: 'application/octet-stream' });
   const [file, ct] = files[path] ?? [`${pub}${path.slice(1)}`, type(path)];
   if (!existsSync(file)) return route.fulfill({ status: 404, body: 'not found' });

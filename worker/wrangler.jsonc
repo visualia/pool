@@ -9,6 +9,8 @@
   "compatibility_date": "2026-10-01",
   // request.signal fires when the asker leaves (default from 2026-11-17): the Pool then stops the job.
   "compatibility_flags": ["enable_request_signal"],
+  // Off until chat models are copied here: { "pattern": "models.visualia.space", "custom_domain": true },
+  // where Ollama would pull them from (src/files.js, publish-model.mjs).
   "routes": [{ "pattern": "pool.visualia.space", "custom_domain": true }],
   "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
   "durable_objects": { "bindings": [{ "name": "POOL", "class_name": "Pool" }] },

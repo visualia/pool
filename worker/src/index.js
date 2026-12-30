@@ -14,7 +14,8 @@
 // the prompt passes through memory to one worker, the tokens pass back.
 
 import { DurableObject, WorkerEntrypoint } from 'cloudflare:workers';
-import { MODELS } from './models.js';
+import { MODELS, REGISTRY, BROWSER_HOSTS, appList, browserList } from './lists.js';
+import { file, modelFile, registry } from './files.js';
 
 const COOKIE = '__Host-pool';
 const FIRST_MS = 30_000;     // a worker must start answering within this
@@ -47,26 +48,26 @@ const DECIDE = { 'clef-flash': { prompt: 32_000, out: 32_000 } };
 const DECIDE_MS = 40_000;    // the whole answer, model load included
 // Upscalers (Real-ESRGAN in the Visualia Pool app, no Ollama): a picture in,
 // 4x back as a JPEG, base64 both ways. The app takes at most 640x640.
-const UPSCALE = new Set(['upscale-fast', 'upscale-quality']);
+const UPSCALE = new Set(MODELS.filter((m) => m.work === 'upscale').map((m) => m.name));
 const UPSCALE_IN = 4_000_000;   // base64 characters in (about 3 MB)
 const UPSCALE_OUT = 24_000_000; // ...and back
 const UPSCALE_MS = 120_000;     // the whole job, model load and tuning included
 // Picture models (Stable Diffusion in the Visualia Pool app, through sd-cli): a
-// prompt in, one picture back, base64. The models with an `image` field in
-// models.js, by name; `side` is the largest side the model draws.
-const IMAGE = new Map(MODELS.filter((m) => m.image).map((m) => [m.name, m.image]));
+// prompt in, one picture back, base64. The models with `app.image` in
+// models.json, by name; `side` is the largest side the model draws.
+const IMAGE = new Map(MODELS.filter((m) => m.app?.image).map((m) => [m.name, m.app.image]));
 const IMAGE_PROMPT = 1000;      // characters
 const IMAGE_OUT = 6_000_000;    // base64 characters back (a PNG, about 4.5 MB)
 const IMAGE_MS = 180_000;       // the whole job, model load included (the app stops at 170 s)
 // Background removers (the pool3d helper in the Visualia Pool app): a picture
 // in, the same picture as a PNG with alpha back, base64 (plans/pool-3d.md).
-const CUTOUT = new Set(MODELS.filter((m) => m.cutout).map((m) => m.name));
+const CUTOUT = new Set(MODELS.filter((m) => m.work === 'cutout').map((m) => m.name));
 const CUTOUT_OUT = 6_000_000;   // base64 characters back (a 1024-pixel PNG with alpha is well under)
 const CUTOUT_MS = 60_000;       // the whole job, model load included (the app stops at 50 s)
 // Depth (Depth Anything V2 small, plans/pool-3d.md section 12): a picture in, a
 // grey PNG back (near = white), base64. Tabs take it (join.html, public/depth.js),
 // about 3 s a picture on one thread; the app does not offer it yet.
-const DEPTH = new Set(MODELS.filter((m) => m.depth).map((m) => m.name));
+const DEPTH = new Set(MODELS.filter((m) => m.work === 'depth').map((m) => m.name));
 const DEPTH_OUT = 2_000_000;    // base64 characters back (a grey PNG at the picture's size)
 const DEPTH_MS = 60_000;        // the whole job, model download included
 const LEFT = 'caller left';
@@ -79,8 +80,9 @@ const MAX_SCHEMA = 8_000;    // characters of JSON schema
 // the right Pool) and the job, and nothing about who asked.
 export class ForGateway extends WorkerEntrypoint {
   // The model list is the pool's; the gateway serves only the pool/ names on it.
+  // What the gateway reads: name, and what it is for (`file`: not a chat model).
   models() {
-    return MODELS;
+    return MODELS.map(({ name, work, file, app }) => ({ name, work, ...(file ? { file } : {}), ...(app?.image ? { image: app.image } : {}), ...(['decide', 'cutout', 'depth'].includes(work) ? { [work]: true } : {}) }));
   }
 
   // What the school's Pool is doing now (Pool.status): no prompts, no people.
@@ -107,6 +109,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     try {
+      if (url.hostname === REGISTRY) return await registry(request, url, env.APP, `https://${env.HOST}`);
       if (url.pathname === '/' || url.pathname === '/share') return Response.redirect(`${url.origin}/join`, 301);
       if (url.pathname === '/join') return joinPage(request, env);
       if (url.pathname === '/login' && request.method === 'POST') return await login(request, env);
@@ -122,7 +125,9 @@ export default {
         const pool = env.POOL.get(env.POOL.idFromName(who.school));
         return json(await (await pool.fetch('https://pool/status')).json(), 200, { 'cache-control': 'no-store' });
       }
-      if (url.pathname.startsWith('/app/') && request.method === 'GET') return await appUpdate(url, env);
+      if (url.pathname === '/models' && request.method === 'GET') return json({ models: browserList() }, 200, { 'cache-control': 'public, max-age=300' });
+      if (url.pathname.startsWith('/models/') && ['GET', 'HEAD'].includes(request.method)) return await modelFile(request, url, env.APP);
+      if (url.pathname.startsWith('/app/') && ['GET', 'HEAD'].includes(request.method)) return await appUpdate(request, url, env);
       const file = await env.ASSETS.fetch(request); // visualia.css
       if (!url.pathname.startsWith('/lib/') || !file.ok) return file;
       // LIB: the Join page's libraries (copy-lib.mjs). The version is in the path, so a browser keeps them.
@@ -142,12 +147,12 @@ export default {
 // own key, so these routes need no sign-in: they serve what anyone may download.
 //   GET /app/update/<target>/<arch>/<current version>  200 + manifest, or 204
 //   GET /app/files/<name>                               the update itself
-//   GET /app/models                                     the model list (src/models.js)
+//   GET /app/models                                     the model list (src/models.json)
 //   GET /app/download/<target>-<arch>                   302 to the newest app (e.g. darwin-aarch64), for the README
 // Since 0.5.3 all three platforms are in `latest.json`. `downloads.json` held Windows and Linux 0.5.2, and is only a fallback.
-async function appUpdate(url, env) {
+async function appUpdate(request, url, env) {
   const parts = url.pathname.split('/').slice(2); // ['update', target, arch, version] | ['files', name] | ['models'] | ['download', platform]
-  if (parts[0] === 'models' && parts.length === 1) return json({ models: MODELS }, 200, { 'cache-control': 'public, max-age=300' });
+  if (parts[0] === 'models' && parts.length === 1) return json({ models: appList() }, 200, { 'cache-control': 'public, max-age=300' });
   if (parts[0] === 'download' && parts.length === 2) {
     let file;
     for (const list of ['latest.json', 'downloads.json']) {
@@ -166,9 +171,7 @@ async function appUpdate(url, env) {
     return json(manifest);
   }
   if (parts[0] === 'files' && parts.length === 2 && /^[\w.-]+$/.test(parts[1])) {
-    const obj = await env.APP.get(`files/${parts[1]}`);
-    if (!obj) return json({ error: 'not found' }, 404);
-    return new Response(obj.body, { headers: { 'content-type': 'application/octet-stream', 'content-length': String(obj.size), 'cache-control': 'public, max-age=31536000, immutable' } });
+    return file(request, env.APP, `files/${parts[1]}`);
   }
   return json({ error: 'not found' }, 404);
 }
@@ -188,7 +191,7 @@ const CSP = [
   "default-src 'none'",
   "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'",
   "style-src 'self' 'unsafe-inline'",
-  "connect-src 'self' wss://pool.visualia.space https://huggingface.co https://*.hf.co https://raw.githubusercontent.com",
+  ["connect-src 'self' wss://pool.visualia.space", ...BROWSER_HOSTS].join(' '),
   "img-src 'self' data:",
   "form-action 'self'",
   "frame-ancestors 'none'",
