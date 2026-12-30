@@ -451,6 +451,12 @@ async fn install(app: &AppHandle) -> Result<(), String> {
 }
 
 fn main() {
+    // Linux: WebKit's faster drawing path needs libGLESv2 from the system; without it no window opens at all
+    // (seen on Ubuntu 22.04, 2026-12-30). The plain path is enough for this window. Set before any thread starts.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
