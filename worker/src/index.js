@@ -137,12 +137,17 @@ export default {
 //   GET /app/files/<name>                               the update itself
 //   GET /app/models                                     the model list (src/models.js)
 //   GET /app/download/<target>-<arch>                   302 to the newest app (e.g. darwin-aarch64), for the README
+// Windows and Linux are only downloaded, never updated from inside the app: they are in `downloads.json`
+// (app/publish-downloads.mjs), not in the manifest the app reads.
 async function appUpdate(url, env) {
   const parts = url.pathname.split('/').slice(2); // ['update', target, arch, version] | ['files', name] | ['models'] | ['download', platform]
   if (parts[0] === 'models' && parts.length === 1) return json({ models: MODELS }, 200, { 'cache-control': 'public, max-age=300' });
   if (parts[0] === 'download' && parts.length === 2) {
-    const obj = await env.APP.get('latest.json');
-    const file = obj && (await obj.json()).platforms?.[parts[1]]?.url;
+    let file;
+    for (const list of ['latest.json', 'downloads.json']) {
+      const obj = file ? null : await env.APP.get(list);
+      if (obj) file = (await obj.json()).platforms?.[parts[1]]?.url;
+    }
     if (!file) return json({ error: 'no app for this platform yet' }, 404);
     return new Response(null, { status: 302, headers: { location: file, 'cache-control': 'no-store' } });
   }
