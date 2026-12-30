@@ -9,3 +9,4 @@ worker/public/text.js
 worker/public/list.js
 worker/public/work.js
 worker/public/upscale/
+worker/public/lib/

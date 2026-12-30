@@ -123,7 +123,12 @@ export default {
         return json(await (await pool.fetch('https://pool/status')).json(), 200, { 'cache-control': 'no-store' });
       }
       if (url.pathname.startsWith('/app/') && request.method === 'GET') return await appUpdate(url, env);
-      return env.ASSETS.fetch(request); // visualia.css
+      const file = await env.ASSETS.fetch(request); // visualia.css
+      if (!url.pathname.startsWith('/lib/') || !file.ok) return file;
+      // LIB: the Join page's libraries (copy-lib.mjs). The version is in the path, so a browser keeps them.
+      const headers = new Headers(file.headers);
+      headers.set('cache-control', 'public, max-age=31536000, immutable');
+      return new Response(file.body, { status: file.status, headers });
     } catch (err) {
       return json({ error: 'pool error', detail: String(err?.message ?? err) }, 500);
     }
@@ -182,9 +187,9 @@ export function newer(a, b) {
 // enforces it with this policy.
 const CSP = [
   "default-src 'none'",
-  "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.jsdelivr.net",
+  "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'",
   "style-src 'self' 'unsafe-inline'",
-  "connect-src 'self' wss://pool.visualia.space https://cdn.jsdelivr.net https://huggingface.co https://*.hf.co https://raw.githubusercontent.com",
+  "connect-src 'self' wss://pool.visualia.space https://huggingface.co https://*.hf.co https://raw.githubusercontent.com",
   "img-src 'self' data:",
   "form-action 'self'",
   "frame-ancestors 'none'",
@@ -339,7 +344,7 @@ export class Pool extends DurableObject {
     if (!UPSCALE.has(model)) return json({ error: 'not a pool upscaler' }, 400);
     const image = typeof body.image === 'string' ? body.image : '';
     if (!image || !/^[A-Za-z0-9+/=]+$/.test(image)) return json({ error: 'image (base64) is needed' }, 400);
-    if (image.length > UPSCALE_IN) return json({ error: 'picture too big for the pool' }, 413);
+    if (image.length > UPSCALE_IN) return json({ error: 'image too big for the pool' }, 413);
     const id = crypto.randomUUID();
     // Tabs offer only the fast one (join.html); the detailed one is 20x slower there.
     if (request.signal?.aborted) return json({ error: LEFT }, 499);
@@ -368,7 +373,7 @@ export class Pool extends DurableObject {
     if (!models.has(model)) return json({ error: `not a pool ${what}` }, 400);
     const image = typeof body.image === 'string' ? body.image : '';
     if (!image || !/^[A-Za-z0-9+/=]+$/.test(image)) return json({ error: 'image (base64) is needed' }, 400);
-    if (image.length > UPSCALE_IN) return json({ error: 'picture too big for the pool' }, 413);
+    if (image.length > UPSCALE_IN) return json({ error: 'image too big for the pool' }, 413);
     const id = crypto.randomUUID();
     if (request.signal?.aborted) return json({ error: LEFT }, 499);
     const free = this.take(model, id, tabOk);
@@ -387,7 +392,7 @@ export class Pool extends DurableObject {
     const body = await request.json().catch(() => null);
     const model = String(body?.model ?? '');
     const settings = IMAGE.get(model);
-    if (!settings) return json({ error: 'not a pool picture model' }, 400);
+    if (!settings) return json({ error: 'not a pool image model' }, 400);
     const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
     if (!prompt) return json({ error: 'a prompt is needed' }, 400);
     if (prompt.length > IMAGE_PROMPT) return json({ error: 'prompt too long for the pool' }, 413);
@@ -525,7 +530,7 @@ export class Pool extends DurableObject {
       if (m.type !== 'done') return;
       if (['upscale', 'image', 'cutout', 'depth'].includes(job.kind)) {
         const ok = typeof m.image === 'string' && m.image.length <= job.maxOut && /^[A-Za-z0-9+/=]+$/.test(m.image.slice(0, 64));
-        if (!ok) return this.end(job, 'worker sent no usable picture');
+        if (!ok) return this.end(job, 'worker sent no usable image');
         job.result = { image: m.image, width: num(m.width), height: num(m.height), usage: energy(m.usage ?? {}) };
         return this.end(job, null);
       }

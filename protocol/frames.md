@@ -17,7 +17,7 @@ bug.
 | person | `https://pool.visualia.space/app/download/<platform>` | a redirect to the newest app, from the README, no sign-in |
 | person | `https://pool.visualia.space/status` | signed in: the school pool's computers, models and job counts, no people or prompts (`worker/README.md` Status) |
 | app, CLI | `http://127.0.0.1:11434` | Ollama on the same computer |
-| tab | `cdn.jsdelivr.net` | WebLLM 0.2.86 and ONNX Runtime 1.31.1, pinned (`worker/public/join.html`) |
+| tab | `https://pool.visualia.space/lib/...` | WebLLM 0.2.86 and ONNX Runtime 1.31.1, our copy of the pinned npm packages (`worker/copy-lib.mjs`) |
 | tab | `huggingface.co`, `*.hf.co` | the chat model's files, downloaded once, on Join |
 | tab | `raw.githubusercontent.com` | the model's graphics code (`mlc-ai/binary-mlc-llm-libs`) |
 | tab | `https://pool.visualia.space/app/files/...` | the depth model, checked by SHA-256 |

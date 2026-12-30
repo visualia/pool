@@ -3,12 +3,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "test -f public/upscale/upscale_bg.wasm || { echo 'Run app/upscale/build-web.sh first (the upscaler for tabs).'; exit 1; } && node ../vendor/check-text.mjs public public/join.html ../vendor/work.js && cp ../vendor/visualia.css ../vendor/pool.css ../vendor/text.js ../vendor/list.js ../vendor/work.js public/",
+    "build": "test -f public/upscale/upscale_bg.wasm || { echo 'Run app/upscale/build-web.sh first (the upscaler for tabs).'; exit 1; } && node ../vendor/check-text.mjs public public/join.html ../vendor/work.js && cp ../vendor/visualia.css ../vendor/pool.css ../vendor/text.js ../vendor/list.js ../vendor/work.js public/ && node copy-lib.mjs",
     "dev": "npm run build && wrangler dev",
     "deploy": "npm run build && wrangler deploy",
     "test": "node test/status-test.mjs && node test/tools-test.mjs && node test/cancel-test.mjs && node test/depth-test.mjs && node test/join-depth-test.mjs"
   },
   "devDependencies": {
+    "@mlc-ai/web-llm": "0.2.86",
     "onnxruntime-web": "1.31.1",
     "playwright": "1.60.0",
     "sharp": "0.35.5"

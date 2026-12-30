@@ -93,7 +93,6 @@
     <h2 data-text="addresses-title"></h2>
     <dl>
       <dt data-text="addr-pool"></dt><dd data-text="addr-pool-why"></dd>
-      <dt data-text="addr-cdn"></dt><dd data-text="addr-cdn-why"></dd>
       <dt data-text="addr-hf"></dt><dd data-text="addr-hf-why"></dd>
       <dt data-text="addr-gh"></dt><dd data-text="addr-gh-why"></dd>
     </dl>
@@ -105,7 +104,7 @@
     <ul>
       <li data-text="stores-what"></li>
       <li data-text="stores-stop"></li>
-      <li><span data-text="stores-remove"></span> <button id="remove" type="button" data-text="remove"></button></li>
+      <li><button id="remove" class="link" type="button" data-text="remove"></button></li>
       <li data-html="stores-block"></li>
     </ul>
     <p class="quiet" data-html="code"></p>
@@ -120,11 +119,12 @@
 import { targetSize, toInput, toGrey } from '/depth.js';
 import { modelList } from '/list.js'; // this and work.js are copied in at build, like text.js
 import { workButton } from '/work.js';
-const WEBLLM = 'https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.86/+esm';
+// Both libraries are served from here, copied from the pinned npm packages at build (../copy-lib.mjs).
+const WEBLLM = '/lib/web-llm-0.2.86/index.js';
 // Depth maps (public/depth.js): ONNX Runtime on the processor (WebAssembly), the
 // model file from the pool's list like the upscaler's. One thread: this page is
 // not cross-origin isolated. About 3 s a picture (worker/test/depth-test.mjs).
-const ORT = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.wasm.min.mjs';
+const ORT = '/lib/onnxruntime-web-1.31.1/ort.wasm.min.mjs';
 const DEPTH = 'depth-anything-v2-small';
 const DEPTH_SIDE = 1024; // the map comes back at the picture's size, at most this
 // The pool's names: requests for pool/<name> come to a tab that loaded it.
@@ -472,7 +472,7 @@ async function upscale(sock, job, row, started) {
   const blob = new Blob([Uint8Array.from(atob(job.image), (c) => c.charCodeAt(0))]);
   const img = await createImageBitmap(blob);
   const { width: w, height: h } = img;
-  if (w * h > UPSCALE_MAX) throw new Error('picture too big');
+  if (w * h > UPSCALE_MAX) throw new Error('image too big');
   const c = new OffscreenCanvas(w, h);
   const g = c.getContext('2d');
   g.drawImage(img, 0, 0);

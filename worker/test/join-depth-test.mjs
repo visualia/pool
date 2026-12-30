@@ -3,12 +3,11 @@
 // The pool page (public/join.html) as a depth worker, in Chrome, with the pool
 // itself played by this script: Playwright answers the page's requests (the
 // page, /me, the model list, the model file) and its WebSocket to /connect.
-// The page's own code runs: it loads ONNX Runtime from the CDN under the pool's
+// The page's own code runs: it loads ONNX Runtime from public/lib (npm run build) under the pool's
 // Content Security Policy (read from src/index.js), checks the model file's
 // SHA-256, says hello with the depth model, takes a job and sends a depth map
 // back. The map is compared with the one transformers.js made for the talk.
-// Needs the model file and the pictures (git-ignored research outputs) and the
-// network (the CDN).
+// Needs the model file and the pictures (git-ignored research outputs).
 
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
@@ -42,7 +41,7 @@ const files = {
   '/visualia.css': [`${root}vendor/visualia.css`, 'text/css'],
   '/pool.css': [`${root}vendor/pool.css`, 'text/css'],
 };
-const type = (p) => (p.endsWith('.js') ? 'text/javascript' : p.endsWith('.json') ? 'application/json' : p.endsWith('.css') ? 'text/css' : 'application/octet-stream');
+const type = (p) => (/\.m?js$/.test(p) ? 'text/javascript' : p.endsWith('.wasm') ? 'application/wasm' : p.endsWith('.json') ? 'application/json' : p.endsWith('.css') ? 'text/css' : 'application/octet-stream');
 
 const browser = await chromium.launch({ channel: 'chrome', headless: !process.argv.includes('--headed'), args: ['--enable-unsafe-webgpu'] });
 const page = await browser.newPage();
