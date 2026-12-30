@@ -50,8 +50,8 @@ cargo test -p pool-core --no-default-features
 cargo build -p pool-core --no-default-features --target wasm32-unknown-unknown   # the core alone, as WebAssembly
 ```
 
-The upscaler needs its ONNX files first ([upscale/README.md](upscale/README.md)). Background removal (`cutout`) is
-off: `cutout.rs` does not compile against `ort` 2.0.0-rc.15 yet.
+The upscaler needs its ONNX files first ([upscale/README.md](upscale/README.md)). Background removal (`cutout`)
+is on in the Mac app only. A window picture with made-up work: `node screenshot.mjs` (writes `screenshot.png`).
 
 ## The program
 
@@ -89,6 +89,9 @@ ready", and installs only on a click: it leaves the pool, downloads, checks the 
 found update without a click.
 
 ## Publish a release
+
+Every push builds the app for all three systems ([`check.yml`](../.github/workflows/check.yml), kept 14 days). A release is
+the files of one such run, signed for updates by hand.
 
 Download `visualia-pool-macos`, `visualia-pool-windows` and `visualia-pool-linux` from the CI run of the release commit, look
 at the pictures of the windows (`window-windows`, `window-linux`), then publish all three at once:
