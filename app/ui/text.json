@@ -1,5 +1,5 @@
 {
-  "title": "Join the pool",
+  "title": "Join the pool with this app",
   "intro": "Share this computer with the pool. While you are in, it does AI work for everyone in the pool.",
   "needs-ollama": "This app needs Ollama, a free program that runs the models.",
   "get-ollama": "Get Ollama",
