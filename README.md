@@ -18,10 +18,16 @@ like `plans/pool.md` in a comment here means that repository.
 | Where | How |
 |---|---|
 | Mac with Apple Silicon | [Visualia Pool for Mac](https://pool.visualia.space/app/download/darwin-aarch64), always the newest version. Unpack it and move it to Applications. It is not notarised by Apple yet, so the first start is blocked: open System Settings, Privacy & Security, and click Open Anyway |
-| Windows | not published yet. Every push builds one on the [`check.yml` runs page](https://github.com/visualia/pool/actions/workflows/check.yml), kept 14 days, GitHub sign-in needed |
+| Windows (x64) | [Visualia Pool for Windows](https://pool.visualia.space/app/download/windows-x86_64), one program, no installer. It is not signed, so Windows may warn at the first start: More info, then Run anyway |
+| Linux (x86_64) | [Visualia Pool for Linux](https://pool.visualia.space/app/download/linux-x86_64), one AppImage. Make it executable (`chmod +x`), then open it |
 | Any browser | [pool.visualia.space/join](https://pool.visualia.space/join), nothing to install |
 
-The app finds new versions itself and installs one only when someone clicks Update.
+The Mac app finds new versions itself and installs one only when someone clicks Update. On Windows and Linux, download
+the new version here. Those two are new: their first screen opens in our build tests, but a whole job has not been tried
+on a real computer yet.
+
+Every push also builds all three on the [`check.yml` runs page](https://github.com/visualia/pool/actions/workflows/check.yml),
+kept 14 days, GitHub sign-in needed.
 
 <img src="app/screenshot.png" alt="The Visualia Pool app in the pool: its models, the computer's memory, heat and power, and the work it has done" width="320">
 
@@ -51,7 +57,7 @@ Ollama itself, and the picture and cutout helpers, are separate installs on the 
 | Folder | What |
 |---|---|
 | [`protocol/frames.md`](protocol/frames.md) | what goes over the wire, both directions. **Start here** |
-| [`app/`](app/README.md) | the Visualia Pool app and the `visualia-pool-cli` program (Rust, macOS and Windows) |
+| [`app/`](app/README.md) | the Visualia Pool app and the `visualia-pool-cli` program (Rust, macOS, Windows and Linux) |
 | [`worker/`](worker/README.md) | `pool.visualia.space`: the join page (a browser tab can join too), sign-in, one pool per school |
 | `vendor/` | the style sheet and text helper, copied from visualia's `packages/` by `node vendor/sync.mjs`. Never edited here |
 
@@ -80,6 +86,6 @@ Needs Node 22 or newer. The app and the program also need Rust (`rustup`) and Ol
 ## Builds
 
 Every push runs [`check.yml`](.github/workflows/check.yml): the core's tests, the core as WebAssembly, the text checks,
-and a Windows build of the program and the app (kept 14 days on the run's page). Releases will be built in GitHub
+and Windows and Linux builds of the app (kept 14 days on the run's page). Releases will be built in GitHub
 Actions from a tag, signed and attested, so anyone can check a binary came from the commit they read. Until then they
 are built and ad-hoc signed by hand.

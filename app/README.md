@@ -95,6 +95,13 @@ TAURI_SIGNING_PRIVATE_KEY=~/.config/visualia/pool-updater.key TAURI_SIGNING_PRIV
 node publish-update.mjs --notes "what changed"     # to R2, then latest.json
 ```
 
+Windows and Linux: download `visualia-pool-windows` and `visualia-pool-linux` from the CI run, look at the pictures of
+their windows (`window-windows`, `window-linux`), then:
+
+```sh
+node publish-downloads.mjs --windows visualia-pool.exe --linux visualia-pool.AppImage
+```
+
 The private key is on the teacher's work Mac only, outside the repo. Losing it means installed apps can't update
 again. To test against `wrangler dev` instead of the live pool, build with
 `--debug --config '{"version":"0.2.90","plugins":{"updater":{"endpoints":["http://127.0.0.1:8787/app/update/{{target}}/{{arch}}/{{current_version}}"],"dangerousInsecureTransportProtocol":true}}}'`
