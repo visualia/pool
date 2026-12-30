@@ -81,9 +81,9 @@ await page.routeWebSocket(/\/connect$/, (ws) => {
 await page.goto(`${ORIGIN}/join`);
 await page.waitForSelector('#share:not([hidden])');
 assert.equal(await page.isDisabled('#toggle'), false, 'the page can join (WebGPU there)');
-await page.check('input[name=model][value=none]');
-await page.uncheck('input[name=extra][value=upscale-fast]');
-await page.check(`input[name=extra][value=${entry.name}]`);
+await page.uncheck('input[name=model][value="qwen2.5-1.5b"]');
+await page.uncheck('input[name=model][value=upscale-fast]');
+await page.check(`input[name=model][value="${entry.name}"]`);
 const t0 = Date.now();
 await page.click('#toggle');
 const m = await Promise.race([done, new Promise((_, no) => setTimeout(() => no(new Error(`no answer in 120 s; errors: ${errors.join(' | ')}`)), 120_000))]);

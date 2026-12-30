@@ -12,9 +12,9 @@
   code { font: inherit; }
   /* The lists get room for their columns; everything else keeps the reading width. */
   main { max-width: 62rem; }
-  main > :not(#share, #extra), #hint { max-width: var(--measure); }
+  main > :not(#share), #hint, #total { max-width: var(--measure); }
   main > * { width: 100%; }
-  @media (max-width: 440px) { #chat-models .fact.graphics { grid-column: 1 / -1; } } /* two facts don't fit side by side */
+  @media (max-width: 440px) { #models .fact.graphics { grid-column: 1 / -1; } } /* two facts don't fit side by side */
   /* What this does / What it never does: side by side where there is room */
   .pair { display: grid; gap: var(--l) var(--m); align-items: start; }
   @media (min-width: 640px) { .pair { grid-template-columns: 1fr 1fr; } }
@@ -43,13 +43,9 @@
   <!-- signed in -->
   <section id="share" hidden>
     <h2 data-text="models"></h2>
-    <div id="chat-models"></div>
+    <div id="models"></div>
+    <p id="total"></p>
     <p id="hint" class="quiet"></p>
-  </section>
-
-  <section id="extra" hidden>
-    <h2 data-text="extras"></h2>
-    <div id="extra-models"></div>
   </section>
 
   <section id="pool" hidden>
@@ -145,44 +141,37 @@ const UPSCALE_MAX = 640 * 640; // pixels, as in the app
 let upscaler = null;   // the loaded upscaler, when ticked
 let depth = null;      // { ort, session } when depth is ticked
 
-let engine = null;     // the loaded model
-let loaded = null;     // its pool name
+const engines = new Map(); // the loaded chat models: pool name -> WebLLM engine. One each, side by side in the graphics memory
 let ws = null;         // the connection to the pool
 let sharing = false;
 let retry = 0;
 let queue = Promise.resolve(); // one job at a time
 const cancelled = new Set();
 let loading = null;    // { control, name } from Join until this tab is in the pool; Stop aborts it
-let model = 'qwen2.5-1.5b'; // the chat model picked, or 'none'
-const extras = new Set([UPSCALER, DEPTH]); // the other work ticked
+const picked = new Set(['qwen2.5-1.5b', UPSCALER, DEPTH]); // the models ticked, by pool name
+
+const oneDecimal = new Intl.NumberFormat(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
 await textReady;
 const go = workButton({ t, label: t('join'), onRun: () => (sharing ? stop() : start()), onStop: stopLoading });
 go.button.id = 'toggle';
 $('join').replaceWith(go);
 const size = (gb) => (gb < 1 ? t('size-mb', { mb: Math.round(gb * 1000) }) : t('size-gb', { gb }));
-$('chat-models').append(modelList([
-  ...Object.entries(MODELS).map(([id, m]) => ({ id, name: t(`name-${id}`), line: t(`line-${id}`), more: m.noThinking ? t(`more-${id}`) : '', facts: { download: size(m.gb), graphics: t('size-gb', { gb: m.graphics }) } })),
-  { id: 'none', name: t('name-none'), line: t('line-none') },
-], {
-  model: t('col-model'), state: t('col-state'), label: t('models'), name: 'model',
-  columns: [{ key: 'download', head: t('col-download'), named: true }, { key: 'graphics', head: t('col-graphics'), named: true }],
-  pick: 'one', picked: (r) => r.id === model, onPick: (r) => pick(r.id),
-}));
-$('extra-models').append(modelList([
+$('models').append(modelList([
+  ...Object.entries(MODELS).map(([id, m]) => ({ id, work: t('group-chat'), name: t(`name-${id}`), line: t(`line-${id}`), more: m.noThinking ? t(`more-${id}`) : '', facts: { download: size(m.gb), graphics: t('size-gb', { gb: m.graphics }) } })),
   { id: UPSCALER, work: t('group-upscale'), name: t(`name-${UPSCALER}`), line: t(`line-${UPSCALER}`), facts: { download: size(0.005) } },
   { id: DEPTH, work: t('group-depth'), name: t(`name-${DEPTH}`), line: t(`line-${DEPTH}`), facts: { download: size(0.027) } },
 ], {
-  work: t('col-work'), model: t('col-model'), state: t('col-state'), label: t('extras'), name: 'extra',
-  columns: [{ key: 'download', head: t('col-download'), named: true }],
-  pick: 'several', picked: (r) => extras.has(r.id), onPick: (r, on) => (on ? extras.add(r.id) : extras.delete(r.id)),
+  work: t('col-work'), model: t('col-model'), state: t('col-state'), label: t('models'), name: 'model',
+  columns: [{ key: 'download', head: t('col-download'), named: true }, { key: 'graphics', head: t('col-graphics'), named: true }],
+  pick: 'several', picked: (r) => picked.has(r.id), onPick: (r, on) => pick(r.id, on),
 }));
 const me = await fetch('/me').then((r) => (r.ok ? r.json() : null)).catch(() => null);
 if (!me) {
   $('signin').hidden = false;
   if (location.search.includes('wrong')) $('wrong').hidden = false;
 } else {
-  $('share').hidden = $('extra').hidden = $('pool').hidden = $('me').hidden = false;
+  $('share').hidden = $('pool').hidden = $('me').hidden = false;
   $('signout').hidden = false;
   $('me').textContent = t('me', { person: me.person, group: me.school });
   if (!navigator.gpu) {
@@ -195,10 +184,18 @@ if (!me) {
   }
 }
 $('remove').addEventListener('click', removeModels);
-// Switching while in the pool: unload one, load the other.
-async function pick(name) {
-  model = name;
-  if (sharing && model !== (loaded ?? 'none')) { await stop(); start(); }
+// In the pool, a tick changes what this computer offers: start() loads or drops only that model.
+function pick(name, on) {
+  if (on) picked.add(name); else picked.delete(name);
+  total();
+  if (!sharing) return; // while models load, start() looks at the picks again when it is done
+  if (picked.size) { disconnect(); start(); } else stop();
+}
+
+// Models are loaded side by side, so what they need adds up.
+function total() {
+  const chat = [...picked].filter((n) => MODELS[n]);
+  $('total').textContent = chat.length > 1 ? t('graphics-total', { gb: oneDecimal.format(chat.reduce((sum, n) => sum + MODELS[n].graphics, 0)) }) : '';
 }
 
 function status(t) { $('status').textContent = t; }
@@ -253,25 +250,29 @@ async function appConfig(webllm, id) {
 
 // While a model downloads and loads, the button fills; the % and Stop are beside it.
 async function start() {
+  if (!picked.size) return status(t('nothing-chosen'));
   loading = { control: new AbortController(), name: null };
   const { signal } = loading.control;
   go.set({ state: 'running' });
   try {
-    const name = model, more = [...extras]; // a pick made while this loads counts from the next Join
-    if (name === 'none' && !more.length) throw new Error(t('nothing-chosen'));
     status(t('starting'));
-    if (name !== 'none') { engine = await loadModel(name, signal); loaded = name; }
-    go.set({ state: 'running' });
-    if (more.includes(UPSCALER)) upscaler = await loadUpscaler(signal);
-    if (more.includes(DEPTH)) depth = await loadDepth(signal);
-    signal.throwIfAborted();
+    // Until what is loaded is what is ticked: a tick may change while a model loads.
+    for (;;) {
+      if (!picked.size) throw new Error('no model is ticked any more');
+      const drop = offered().find((n) => !picked.has(n));
+      const add = [...picked].find((n) => !offered().includes(n));
+      if (drop) await unload(drop);
+      else if (add) await load(add, signal);
+      else break;
+      signal.throwIfAborted();
+    }
     sharing = true;
     go.label(t('leave'));
     go.set({ state: 'idle' });
     $('jobs-section').hidden = false;
     connect();
   } catch (e) {
-    await unload();
+    await unloadAll();
     go.set({ state: 'idle' });
     if (signal.aborted) status(t('not-in-pool'));
     else {
@@ -321,29 +322,47 @@ async function loadModel(name, signal) {
   }
 }
 
-async function unload() {
-  try { engine?.interruptGenerate(); } catch {}
-  try { await engine?.unload(); } catch {}
-  engine = null;
-  loaded = null;
-  upscaler?.free();
-  upscaler = null;
-  await depth?.session.release().catch(() => {});
-  depth = null;
+async function load(name, signal) {
+  if (MODELS[name]) engines.set(name, await loadModel(name, signal));
+  else if (name === UPSCALER) upscaler = await loadUpscaler(signal);
+  else depth = await loadDepth(signal);
+  go.set({ state: 'running' });
+}
+
+async function unload(name) {
+  if (name === UPSCALER) { upscaler?.free(); upscaler = null; return; }
+  if (name === DEPTH) { await depth?.session.release().catch(() => {}); depth = null; return; }
+  const engine = engines.get(name);
+  engines.delete(name);
+  await engine?.unload().catch(() => {});
+}
+
+async function unloadAll() {
+  for (const name of offered()) await unload(name);
+}
+
+function interrupt() {
+  for (const engine of engines.values()) try { engine.interruptGenerate(); } catch {}
+}
+
+// Out of the pool, with the models still loaded.
+function disconnect() {
+  sharing = false;
+  interrupt();
+  ws?.close(1000, 'stopped');
+  ws = null;
+  go.label(t('join'));
 }
 
 async function stop() {
-  sharing = false;
-  ws?.close(1000, 'stopped');
-  ws = null;
-  await unload();
-  go.label(t('join'));
+  disconnect();
+  await unloadAll();
   go.set({ state: 'idle' });
   status(t('not-in-pool'));
 }
 
 // What this tab can do, by the pool's names.
-const offered = () => [loaded, upscaler && UPSCALER, depth && DEPTH].filter(Boolean);
+const offered = () => [...engines.keys(), upscaler && UPSCALER, depth && DEPTH].filter(Boolean);
 
 function connect() {
   if (!sharing) return;
@@ -360,10 +379,10 @@ function connect() {
     if (e.data === 'pong') return;
     let m;
     try { m = JSON.parse(e.data); } catch { return; }
-    const names = offered().map((n) => `pool/${n}`).join(', ');
+    const names = offered().map((n) => t(`name-${n}`)).join(', ');
     if (m.type === 'welcome') status(m.workers > 1 ? t('welcome', { model: names, n: m.workers }) : t('welcome-alone', { model: names }));
     if (m.type === 'job') queue = queue.then(() => run(sock, m));
-    if (m.type === 'cancel') { cancelled.add(m.id); try { engine?.interruptGenerate(); } catch {} }
+    if (m.type === 'cancel') { cancelled.add(m.id); interrupt(); }
   };
   sock.onclose = () => {
     clearInterval(ping);
@@ -514,7 +533,8 @@ async function run(sock, job) {
       show(r === 'stopped' ? 'stopped' : 'picture');
       return;
     }
-    if (!engine || job.model !== loaded) throw new Error(`this tab has no ${job.model}`);
+    const engine = engines.get(job.model);
+    if (!engine) throw new Error(`this tab has no ${job.model}`);
     const stream = await engine.chat.completions.create({
       messages: job.messages, max_tokens: job.max_tokens,
       ...(job.temperature != null ? { temperature: job.temperature } : {}),
@@ -522,7 +542,7 @@ async function run(sock, job) {
       ...(job.stop ? { stop: job.stop } : {}),
       ...(job.seed != null ? { seed: job.seed } : {}),
       ...(job.response_format ? { response_format: job.response_format } : {}),
-      ...(MODELS[loaded].noThinking ? { extra_body: { enable_thinking: false } } : {}),
+      ...(MODELS[job.model].noThinking ? { extra_body: { enable_thinking: false } } : {}),
       stream: true, stream_options: { include_usage: true },
     });
     for await (const c of stream) {
@@ -552,7 +572,6 @@ async function run(sock, job) {
   }
 }
 
-const oneDecimal = new Intl.NumberFormat(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 function addRow(model) {
   const row = document.createElement('tr');
   row.className = 'running';
@@ -563,7 +582,7 @@ function addRow(model) {
   return row;
 }
 
-// Both models, from both kinds of storage.
+// Every model, from both kinds of storage.
 async function removeModels() {
   if (sharing) await stop();
   try {
