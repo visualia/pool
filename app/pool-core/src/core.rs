@@ -704,7 +704,7 @@ mod tests {
     #[test]
     fn model_list() {
         let b = built_in_models();
-        assert_eq!(b.len(), 5, "the built-in list passes its own checks");
+        assert_eq!(b.len(), 7, "the built-in list passes its own checks");
         assert_eq!(served(&b)[2], ("clef-flash".to_string(), "clef-flash-8k".to_string()));
         let one = |m: Value| check_list(&json!({ "models": [m] }));
         let ok = json!({ "name": "x", "label": "X", "tag": "x:1b", "gb": 1.0, "need_gb": 8 });
