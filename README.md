@@ -18,13 +18,12 @@ like `plans/pool.md` in a comment here means that repository.
 | Where | How |
 |---|---|
 | Mac with Apple Silicon | [Visualia Pool for Mac](https://pool.visualia.space/app/download/darwin-aarch64), always the newest version. Unpack it and move it to Applications. It is not notarised by Apple yet, so the first start is blocked: open System Settings, Privacy & Security, and click Open Anyway |
-| Windows (x64) | [Visualia Pool for Windows](https://pool.visualia.space/app/download/windows-x86_64), one program, no installer. It is not signed, so Windows may warn at the first start: More info, then Run anyway |
+| Windows (x64) | [Visualia Pool for Windows](https://pool.visualia.space/app/download/windows-x86_64), an installer, for your own user only. It is not signed, so Windows may warn when you open it: More info, then Run anyway |
 | Linux (x86_64) | [Visualia Pool for Linux](https://pool.visualia.space/app/download/linux-x86_64), one AppImage. Make it executable (`chmod +x`), then open it |
 | Any browser | [pool.visualia.space/join](https://pool.visualia.space/join), nothing to install |
 
-The Mac app finds new versions itself and installs one only when someone clicks Update. On Windows and Linux, download
-the new version here. Those two are new: their first screen opens in our build tests, but a whole job has not been tried
-on a real computer yet.
+The app finds new versions itself and installs one only when someone clicks Update. Windows and Linux are new: our build
+tests open the app and update it there, but a whole job has not been tried on a real computer yet.
 
 Every push also builds all three on the [`check.yml` runs page](https://github.com/visualia/pool/actions/workflows/check.yml),
 kept 14 days, GitHub sign-in needed.
@@ -86,6 +85,6 @@ Needs Node 22 or newer. The app and the program also need Rust (`rustup`) and Ol
 ## Builds
 
 Every push runs [`check.yml`](.github/workflows/check.yml): the core's tests, the core as WebAssembly, the text checks,
-and Windows and Linux builds of the app (kept 14 days on the run's page). Releases will be built in GitHub
-Actions from a tag, signed and attested, so anyone can check a binary came from the commit they read. Until then they
-are built and ad-hoc signed by hand.
+and Mac, Windows and Linux builds of the app (kept 14 days on the run's page). A release is the files of one such run,
+signed for updates by hand. Later, releases will be built from a tag and attested, so anyone can check a binary came
+from the commit they read.

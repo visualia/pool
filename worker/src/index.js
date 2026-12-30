@@ -137,8 +137,7 @@ export default {
 //   GET /app/files/<name>                               the update itself
 //   GET /app/models                                     the model list (src/models.js)
 //   GET /app/download/<target>-<arch>                   302 to the newest app (e.g. darwin-aarch64), for the README
-// Windows and Linux are only downloaded, never updated from inside the app: they are in `downloads.json`
-// (app/publish-downloads.mjs), not in the manifest the app reads.
+// Since 0.5.3 all three platforms are in `latest.json`. `downloads.json` held Windows and Linux 0.5.2, and is only a fallback.
 async function appUpdate(url, env) {
   const parts = url.pathname.split('/').slice(2); // ['update', target, arch, version] | ['files', name] | ['models'] | ['download', platform]
   if (parts[0] === 'models' && parts.length === 1) return json({ models: MODELS }, 200, { 'cache-control': 'public, max-age=300' });
