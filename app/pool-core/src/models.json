@@ -33,8 +33,8 @@
     {
       "name": "upscale-fast",
       "work": "upscale",
-      "label": "Upscaler, fast",
-      "line": "Four times larger.",
+      "label": "Real-ESRGAN General x4v3",
+      "line": "Four times larger, fast.",
       "gb": 0.005,
       "need_gb": 8,
       "file": "real_esrgan_general_x4v3.bpk",
@@ -43,7 +43,7 @@
     {
       "name": "upscale-quality",
       "work": "upscale",
-      "label": "Upscaler, detailed",
+      "label": "Real-ESRGAN x4plus",
       "line": "Four times larger, more detail, slower.",
       "gb": 0.067,
       "need_gb": 8,

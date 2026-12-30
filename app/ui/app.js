@@ -192,7 +192,8 @@ function onEvent(e) {
     if (inPool) setOut(t('not-in-pool'));
   } else if (e.type === 'job') {
     const tr = document.createElement('tr');
-    const model = e.model.replace(/^pool\//, ''); // every model here is a pool model
+    const id = e.model.replace(/^pool\//, ''); // every model here is a pool model
+    const model = models.find((m) => m.name === id)?.label ?? id;
     // The tokens column says what came of it when there are no tokens to count.
     const tokens = e.failed
       ? e.failed === 'cancelled' ? t('job-stopped') : t('job-failed')

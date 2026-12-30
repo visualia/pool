@@ -34,6 +34,7 @@ const WORKING_MS = 900_000;
 const LIMITS = {
   'qwen2.5-1.5b': { prompt: 12_000, tokens: 2048, out: 32_000 },
   'qwen3-4b': { prompt: 12_000, tokens: 2048, out: 32_000 },
+  'qwen3.5-4b': { prompt: 12_000, tokens: 2048, out: 32_000 },
   'qwen3.5-9b': { prompt: 48_000, tokens: 16_000, out: 128_000, tools: 150_000 },
   'gemma4-26b': { prompt: 48_000, tokens: 16_000, out: 128_000, tools: 150_000 },
 };
