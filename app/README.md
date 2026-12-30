@@ -38,26 +38,6 @@ It talks to `https://pool.visualia.space` and `wss://pool.visualia.space/connect
 **To stop it:** Leave in the app, or Ctrl+C for the program. A running job is stopped and finished elsewhere.
 Revoking the course key stops it at its next connect; blocking `pool.visualia.space` stops it for good.
 
-## For system administrators
-
-| | App | Browser |
-|---|---|---|
-| Connects to | `pool.visualia.space` | `pool.visualia.space`, `huggingface.co`, `*.hf.co`, `raw.githubusercontent.com` |
-| Open ports | none, it only connects out (HTTPS and WebSocket) | none |
-| Also uses | Ollama on `127.0.0.1:11434`, which downloads chat models from `ollama.com` and `hf.co` itself | nothing |
-| Installs | a normal app, on Windows for the current user only | nothing |
-| Keeps on the computer | the key in the system keychain, model files | a sign-in cookie, model files |
-| Starts with the computer | no | no |
-| Updates | when someone clicks Update, signature checked | on reload |
-
-- **Prompts and answers** pass through the pool's memory to one computer. The pool does not store them. The model,
-  time, energy and who ran it are recorded.
-- **Turn off updates.** Mac: `defaults write space.visualia.pool Updates off`. Windows: the string `Updates` = `off` in
-  `HKLM\SOFTWARE\Policies\Visualia\Pool`.
-- **Stop it.** Leave or quit on one computer. Block `pool.visualia.space` for a whole network.
-- **Check it.** [`protocol/frames.md`](../protocol/frames.md) lists every address and message.
-  [`native.rs`](pool-core/src/native.rs) is all of the app's network and file code.
-
 ## Build
 
 Needs Rust (`rustup`) and Node (for the Tauri CLI only). On a Mac or on Windows:
