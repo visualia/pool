@@ -141,7 +141,7 @@ jobs:
           node-version: 22
       - run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libdbus-1-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev patchelf xdg-utils xvfb imagemagick
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libdbus-1-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev patchelf xdg-utils xvfb imagemagick openbox
       - name: Fetch the upscaler's ONNX files
         working-directory: app/upscale
         run: |
@@ -158,9 +158,16 @@ jobs:
         env:
           APPIMAGE_EXTRACT_AND_RUN: 1
       - run: mv app/target/release/bundle/appimage/*.AppImage "$RUNNER_TEMP/visualia-pool.AppImage"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: visualia-pool-linux
+          path: ${{ runner.temp }}/visualia-pool.AppImage
+          retention-days: 14
+      # As on a desktop: a session bus and a window manager.
       - name: Open the app and take a picture of the screen
         run: |
-          xvfb-run -s "-screen 0 800x1000x24" bash -c '
+          xvfb-run -s "-screen 0 800x1000x24" dbus-run-session bash -c '
+            openbox &
             "$RUNNER_TEMP/visualia-pool.AppImage" & app=$!
             sleep 25
             import -window root "$RUNNER_TEMP/window-linux.png"
@@ -175,9 +182,4 @@ jobs:
         with:
           name: window-linux
           path: ${{ runner.temp }}/window-linux.png
-          retention-days: 14
-      - uses: actions/upload-artifact@v4
-        with:
-          name: visualia-pool-linux
-          path: ${{ runner.temp }}/visualia-pool.AppImage
           retention-days: 14
